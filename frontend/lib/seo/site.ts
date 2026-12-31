@@ -53,12 +53,12 @@ export const PUBLIC_PAGES = {
   },
   about: {
     path: '/about',
-    title: 'About DogYenta',
+    title: 'About',
     description: 'DogYenta helps people and rescue dogs find their match. How it works and why we built it.',
   },
   pricing: {
     path: '/pricing',
-    title: 'Pricing',
+    title: 'Pricing: free to search, $9.99 a month for alerts',
     description: 'Search and match with rescue dogs for free. DogYenta Pro adds saved preferences and email alerts for $9.99 a month.',
   },
 } as const;
