@@ -16,6 +16,31 @@ Format:
 
 ---
 
+## 2026-12-31 — Record the send before sending, and make a missed alert visible
+- Decided by: CEO
+- Decision: the alert job marks dogs as sent before it sends, and undoes that
+  if the send fails (PR #14). The job must also report "claimed but never
+  sent" on the next run, so a missed alert cannot pass unseen.
+- Why: the alternative, sending first, means that while a state write keeps
+  failing every subscriber gets the same dogs every day once the email
+  provider's 24-hour repeat protection lapses. A rare missed alert is the
+  cheaper failure, provided it is visible. An independent reviewer reached the
+  same view.
+
+## 2026-12-31 — Third review: PR #14 held for changes; scope of the stack closed
+- Decided by: CEO
+- Decision: PR #14 needs fixes before `staging`: its three date rules disagree
+  (UTC against US Eastern), a repeat refusal from the email provider is always
+  read as "already delivered", a lost network response is not retried, and
+  several failure paths report success. The earlier fixes to #8, #9 and #11
+  are confirmed.
+- Decision: this is the last round of additions to the stack. After these
+  changes the difference is checked once. Anything further that is not a
+  wrong, duplicate or silently missing email is logged as follow-up work.
+- Why: each review has found real faults, but the job serves one subscriber
+  and the returns are falling. The target is a job that runs clean for 14
+  days by 31 January, which needs it in production by 17 January.
+
 ## 2026-12-31 — Second review of the alert email stack (PRs #8, #9, #12, #13, #11)
 - Decided by: CEO
 - Decision: three fixes before anything reaches `staging`: placeholder shelter
