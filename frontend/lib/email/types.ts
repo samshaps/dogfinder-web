@@ -56,13 +56,21 @@ export interface EmailDogMatch {
     email?: string;
     phone?: string;
   };
-  url: string;
-  publishedAt?: string; // ISO datetime string for "Posted X hours ago"
+  // null/undefined when the shelter's listing link failed validation upstream
+  // (lib/dogProviders.ts nulls dead links). The template then falls back to
+  // shelter contact details instead of a listing button.
+  url?: string | null;
+  // Not printed in the email: the provider fills this with the request time
+  // when the shelter gave no date, so it cannot be trusted as a posted date.
+  publishedAt?: string;
 }
 
 // Email template data schema with validation
 export const EmailTemplateDataSchema = z.object({
   user: z.object({
+    // users.id. Optional so older callers still work, but the cron always sets it
+    // so email_events rows never depend on an email -> id lookup.
+    id: z.string().uuid().optional(),
     name: z.string().min(1, 'User name is required'),
     email: z.string().email('Valid email is required'),
   }),
@@ -70,6 +78,15 @@ export const EmailTemplateDataSchema = z.object({
     zipCodes: z.array(z.string().min(1, 'Zip code cannot be empty')).min(1, 'At least one zip code is required'),
     radiusMi: z.number().min(1).max(500, 'Radius must be between 1 and 500 miles'),
     frequency: z.enum(['daily', 'weekly']),
+    // The search the alert job ran, so links back to the site show the same area.
+    search: z.object({
+      zip: z.string().optional(),
+      radius: z.number().optional(),
+      age: z.array(z.string()).optional(),
+      size: z.array(z.string()).optional(),
+      includeBreeds: z.array(z.string()).optional(),
+      excludeBreeds: z.array(z.string()).optional(),
+    }).optional(),
   }),
   matches: z.array(z.object({
     id: z.string().min(1),
@@ -94,7 +111,9 @@ export const EmailTemplateDataSchema = z.object({
       email: z.string().email().optional(),
       phone: z.string().optional(),
     }),
-    url: z.string().url(),
+    // A dog can legitimately have no working listing link (see EmailDogMatch.url).
+    // When a link is present it must still be a real URL: '#' or '' are rejected.
+    url: z.string().url().nullable().optional(),
   })).min(1, 'At least one match is required'),
   unsubscribeUrl: z.string().url('Valid unsubscribe URL is required'),
   dashboardUrl: z.string().url('Valid dashboard URL is required'),
@@ -109,5 +128,19 @@ export interface EmailServiceResponse {
   success: boolean;
   messageId?: string;
   error?: string;
+  /** The provider's error code, when it gave one (e.g. Resend's `name`). */
+  errorCode?: string;
+  /**
+   * True when Resend refused the send because an email with the same
+   * idempotency key was already sent in the last 24 hours. Nothing was
+   * delivered by this call, and nothing should be retried.
+   */
+  duplicate?: boolean;
+  /**
+   * True when it is not known whether an email was delivered: Resend refused a
+   * repeat after an earlier attempt in the same run had failed, or another
+   * request under the same key was still in progress when the retries ran out.
+   */
+  outcomeUnknown?: boolean;
 }
 

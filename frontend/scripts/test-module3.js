@@ -10,7 +10,11 @@ const http = require('http');
 
 // Configuration
 const STAGING_URL = 'https://staging.dogyenta.com';
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'admin-secret';
+const ADMIN_SECRET = process.env.ADMIN_SECRET;
+if (!ADMIN_SECRET) {
+  console.error('Set ADMIN_SECRET before running this script.');
+  process.exit(1);
+}
 
 // Test results tracking
 const testResults = {

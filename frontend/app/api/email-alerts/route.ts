@@ -4,6 +4,9 @@ import { getSupabaseClient } from '@/lib/supabase-auth';
 import { EmailAlertPreferencesSchema } from '@/lib/email/types';
 import { getStripeServer } from '@/lib/stripe/config';
 import { sendTestEmail } from '@/lib/email/service';
+import { checkRateLimit } from '@/lib/api/rate-limit';
+import { resolveTestEmailRecipient, testEmailRateLimit } from '@/lib/email/test-email-policy';
+import { describeErrorForLog } from '@/lib/email/log-safe';
 import { appConfig } from '@/lib/config';
 import { getUserPlan } from '@/lib/stripe/plan-utils';
 
@@ -57,23 +60,8 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Debug: If still not found, try to list all users to check RLS/query issues
-    if (!userData && !userError) {
-      const { data: allUsers, error: allUsersError } = await client
-        .from('users')
-        .select('id, email')
-        .limit(10);
-      
-      console.error('User lookup failed. Available users:', {
-        count: allUsers?.length || 0,
-        users: allUsers?.map(u => ({ id: u.id, email: u.email })),
-        allUsersError,
-        searchingFor: sessionEmail
-      });
-    }
-
     if (userError) {
-      console.error('Error fetching user:', userError, 'session email:', sessionEmail);
+      console.error('Error fetching user:', describeErrorForLog(userError));
       return NextResponse.json(
         { error: 'Failed to fetch user', details: userError.message },
         { status: 500 }
@@ -81,12 +69,9 @@ export async function GET(request: NextRequest) {
     }
 
     if (!userData) {
-      console.error('User not found for email:', {
-        sessionEmail,
-        normalizedEmail,
-        emailLength: sessionEmail.length,
-        normalizedLength: normalizedEmail.length
-      });
+      // No address in the log. This branch used to log the session address, and
+      // before it the route fetched and logged other users' ids and addresses.
+      console.error('User lookup failed: no users row for the signed-in account');
       return NextResponse.json(
         { error: 'User not found', email: sessionEmail },
         { status: 404 }
@@ -107,7 +92,7 @@ export async function GET(request: NextRequest) {
       .single();
 
     if (alertError && alertError.code !== 'PGRST116') {
-      console.error('Error fetching alert settings:', alertError);
+      console.error('Error fetching alert settings:', describeErrorForLog(alertError));
       return NextResponse.json(
         { error: 'Failed to fetch alert settings' },
         { status: 500 }
@@ -143,7 +128,7 @@ export async function GET(request: NextRequest) {
     return response;
 
   } catch (error) {
-    console.error('Error fetching email alert settings:', error);
+    console.error('Error fetching email alert settings:', describeErrorForLog(error));
     return NextResponse.json(
       { error: 'Failed to fetch email alert settings' },
       { status: 500 }
@@ -163,22 +148,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
     const url = new URL(request.url);
     const action = url.searchParams.get('action');
 
     // Handle test email action
     if (action === 'test') {
-      const { testEmail } = body;
-      
-      if (!testEmail) {
-        return NextResponse.json(
-          { error: 'Test email address is required' },
-          { status: 400 }
-        );
+      // A test email only ever goes to the signed-in user's own address.
+      const recipient = resolveTestEmailRecipient(session.user.email, body?.testEmail);
+      if (!recipient.ok) {
+        return NextResponse.json({ error: recipient.error }, { status: 400 });
       }
 
-      const result = await sendTestEmail(testEmail, session.user.email);
+      const limit = await checkRateLimit(request, testEmailRateLimit(session.user.email));
+      if (!limit.allowed) {
+        const response = NextResponse.json(
+          { error: limit.error?.message || 'Too many test emails. Please try again later.' },
+          { status: 429 }
+        );
+        if (limit.info.retryAfter) {
+          response.headers.set('Retry-After', limit.info.retryAfter.toString());
+        }
+        return response;
+      }
+
+      const result = await sendTestEmail(recipient.recipient, session.user.email);
       
       if (!result.success) {
         return NextResponse.json(
@@ -231,23 +225,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Debug: If still not found, try to list all users to check RLS/query issues
-    if (!userData && !userError) {
-      const { data: allUsers, error: allUsersError } = await client
-        .from('users')
-        .select('id, email')
-        .limit(10);
-      
-      console.error('User lookup failed. Available users:', {
-        count: allUsers?.length || 0,
-        users: allUsers?.map(u => ({ id: u.id, email: u.email })),
-        allUsersError,
-        searchingFor: sessionEmail
-      });
-    }
-
     if (userError) {
-      console.error('Error fetching user:', userError, 'session email:', sessionEmail);
+      console.error('Error fetching user:', describeErrorForLog(userError));
       return NextResponse.json(
         { error: 'Failed to fetch user', details: userError.message },
         { status: 500 }
@@ -255,12 +234,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (!userData) {
-      console.error('User not found for email:', {
-        sessionEmail,
-        normalizedEmail,
-        emailLength: sessionEmail.length,
-        normalizedLength: normalizedEmail.length
-      });
+      // No address in the log. This branch used to log the session address, and
+      // before it the route fetched and logged other users' ids and addresses.
+      console.error('User lookup failed: no users row for the signed-in account');
       return NextResponse.json(
         { error: 'User not found', email: sessionEmail },
         { status: 404 }
@@ -301,7 +277,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) {
-      console.error('Error saving alert settings:', error);
+      console.error('Error saving alert settings:', describeErrorForLog(error));
       return NextResponse.json(
         { error: 'Failed to save alert settings' },
         { status: 500 }
@@ -331,7 +307,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error('Error saving email alert settings:', error);
+    console.error('Error saving email alert settings:', describeErrorForLog(error));
     return NextResponse.json(
       { error: 'Failed to save email alert settings' },
       { status: 500 }
@@ -383,23 +359,8 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    // Debug: If still not found, try to list all users to check RLS/query issues
-    if (!userData && !userError) {
-      const { data: allUsers, error: allUsersError } = await client
-        .from('users')
-        .select('id, email')
-        .limit(10);
-      
-      console.error('User lookup failed. Available users:', {
-        count: allUsers?.length || 0,
-        users: allUsers?.map(u => ({ id: u.id, email: u.email })),
-        allUsersError,
-        searchingFor: sessionEmail
-      });
-    }
-
     if (userError) {
-      console.error('Error fetching user:', userError, 'session email:', sessionEmail);
+      console.error('Error fetching user:', describeErrorForLog(userError));
       return NextResponse.json(
         { error: 'Failed to fetch user', details: userError.message },
         { status: 500 }
@@ -407,12 +368,9 @@ export async function DELETE(request: NextRequest) {
     }
 
     if (!userData) {
-      console.error('User not found for email:', {
-        sessionEmail,
-        normalizedEmail,
-        emailLength: sessionEmail.length,
-        normalizedLength: normalizedEmail.length
-      });
+      // No address in the log. This branch used to log the session address, and
+      // before it the route fetched and logged other users' ids and addresses.
+      console.error('User lookup failed: no users row for the signed-in account');
       return NextResponse.json(
         { error: 'User not found', email: sessionEmail },
         { status: 404 }
@@ -430,7 +388,7 @@ export async function DELETE(request: NextRequest) {
       .single();
 
     if (error && error.code !== 'PGRST116') {
-      console.error('Error disabling alert settings:', error);
+      console.error('Error disabling alert settings:', describeErrorForLog(error));
       return NextResponse.json(
         { error: 'Failed to disable email alerts' },
         { status: 500 }
@@ -463,11 +421,11 @@ export async function DELETE(request: NextRequest) {
           .eq('user_id', userId);
 
         if (updErr) {
-          console.error('Plan downgrade update failed:', updErr);
+          console.error('Plan downgrade update failed:', describeErrorForLog(updErr));
         }
       }
     } catch (e) {
-      console.error('Subscription cancellation failed (continuing):', e);
+      console.error('Subscription cancellation failed (continuing):', describeErrorForLog(e));
     }
 
     return NextResponse.json({
@@ -475,7 +433,7 @@ export async function DELETE(request: NextRequest) {
     });
 
   } catch (error) {
-    console.error('Error disabling email alerts:', error);
+    console.error('Error disabling email alerts:', describeErrorForLog(error));
     return NextResponse.json(
       { error: 'Failed to disable email alerts' },
       { status: 500 }
