@@ -60,6 +60,3 @@ Answers go in DECISIONS.md, then the question is removed from this list.
    CEO bring a recommendation by 15 February.
 6. **Loose ends.** Is there any reason the SEO branch from November and PR #6
    were left unmerged?
-7. **This repository is public.** Employers can read `company/`, including the
-   frank assessment in STATE.md and every report agents write. Keep it here as
-   part of the showcase, or move it to a private repository.

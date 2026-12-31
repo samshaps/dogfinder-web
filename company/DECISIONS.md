@@ -16,6 +16,14 @@ Format:
 
 ---
 
+## 2026-12-31 — `company/` stays in the public repository for now
+- Decided by: Sam
+- Decision: keep these files in the public repository.
+- Why: Sam is content with it being visible for now.
+- Consequence: write everything here as something an employer may read. No
+  personal data, no secrets, no customer details.
+- Revisit: if Sam asks, or before anything sensitive would need recording.
+
 ## 2026-12-31 — The showcase is for employers
 - Decided by: Sam
 - Decision: the audience for the showcase is prospective employers.
