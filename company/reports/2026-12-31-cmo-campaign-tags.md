@@ -12,7 +12,7 @@ hyphens, no spaces, no personal data:
 | Tag | Meaning | Allowed values |
 | :-- | :-- | :-- |
 | `utm_source` | The site or sender the visitor comes from | A name from the list below. Add a new one here before first use |
-| `utm_medium` | The kind of placement | `email`, `social`, `community`, `directory`, `referral`, `cpc` |
+| `utm_medium` | The kind of placement | `alert` (product emails only), `social`, `community`, `directory`, `referral`, `cpc` or `paid` (any paid placement, always) |
 | `utm_campaign` | The piece of work the link belongs to | `<yyyy-mm>-<short-name>`, for example `2027-02-launch` |
 
 Optional: `utm_content`, to tell two links in the same place apart, for
@@ -22,7 +22,7 @@ example `post` and `first-comment`.
 
 | `utm_source` | `utm_medium` | Used for |
 | :-- | :-- | :-- |
-| `email` | `email` | Alert emails. Already in production; leave as it is |
+| `email` | `alert` | **Reserved for emails the product sends.** Alert emails already carry `utm_source=email`, `utm_medium=alert` and `utm_campaign=alerts_daily` or `alerts_weekly`; leave them as they are. Nothing else may use `utm_source=email` |
 | `hackernews` | `community` | A "Show HN" post |
 | `linkedin` | `social` | Posts from Sam's profile |
 | `reddit` | `community` | Posts or replies; put the subreddit in `utm_content` |
@@ -31,6 +31,16 @@ example `post` and `first-comment`.
 | `<directory-name>` | `directory` | AI-tool and other directories, one source name each |
 | `<rescue-short-name>` | `referral` | A link a rescue agrees to place |
 | `google` | `cpc` | Paid search, if ever approved |
+
+## Two values the scorecard depends on
+
+Agreed with the CPO on 2026-12-31. The scorecard's definitions of an organic
+search visit and of a non-direct completed search read these, so they are
+not to be reused for anything else:
+
+- `utm_source=email` means an email the product sent.
+- `utm_medium=cpc` or `utm_medium=paid` means someone paid for the
+  placement. Every paid placement carries one of them.
 
 ## What does not get tags
 
