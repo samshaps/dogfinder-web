@@ -108,7 +108,8 @@ export function useEmailAlerts() {
   }, [isAuthenticated, withDefaults]);
 
   // Send test email
-  const sendTestEmail = useCallback(async (testEmail: string) => {
+  // The server sends the test email to the signed-in user's own address.
+  const sendTestEmail = useCallback(async () => {
     if (!isAuthenticated) return;
 
     setLoading(true);
@@ -120,7 +121,7 @@ export function useEmailAlerts() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ testEmail }),
+        body: JSON.stringify({}),
       });
 
       const data = await response.json();
