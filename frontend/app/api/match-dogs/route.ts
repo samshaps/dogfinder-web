@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { processDogMatching, validateMatchingResults } from '@/lib/matching-flow';
 import { UserPreferences, Dog } from '@/lib/schemas';
+import { checkAiBudget } from '@/lib/api/ai-budget';
+
+// The results page sends the dogs from one search. This is several times that.
+const MAX_DOGS_PER_REQUEST = 200;
 
 export async function POST(request: NextRequest) {
   const startTime = Date.now();
@@ -32,6 +36,13 @@ export async function POST(request: NextRequest) {
       );
     }
     
+    if (dogs.length > MAX_DOGS_PER_REQUEST) {
+      return NextResponse.json(
+        { error: `Invalid request: at most ${MAX_DOGS_PER_REQUEST} dogs per request` },
+        { status: 400 }
+      );
+    }
+
     console.log('✅ Validation passed');
     // Dev-friendly defaults to avoid empty zipCodes causing validation failures during local testing
     if (process.env.NODE_ENV !== 'production') {
@@ -48,7 +59,12 @@ export async function POST(request: NextRequest) {
     // Process the matching
     const matchingStartTime = Date.now();
     console.log(`[${requestId}] 🔄 Calling processDogMatching for ${dogCount} dogs...`);
-    const results = await processDogMatching(userPreferences as UserPreferences, dogs as Dog[]);
+    // Ranking never depends on this. A "no" only swaps the written reasons for the stock ones.
+    const budget = await checkAiBudget(request, 'match-dogs');
+    if (!budget.allowed) {
+      console.log(`[${requestId}] AI reasons skipped: ${budget.reason}`);
+    }
+    const results = await processDogMatching(userPreferences as UserPreferences, dogs as Dog[], { useAi: budget.allowed });
     const matchingDuration = Date.now() - matchingStartTime;
     console.log(`[${requestId}] ✅ processDogMatching completed in ${matchingDuration}ms`);
     

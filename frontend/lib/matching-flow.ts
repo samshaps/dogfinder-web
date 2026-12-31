@@ -25,7 +25,8 @@ import { COPY_MAX } from './constants/copyLimits';
  */
 export async function processDogMatching(
   userPreferences: UserPreferences,
-  dogs: Dog[]
+  dogs: Dog[],
+  options: { useAi?: boolean } = {}
 ): Promise<MatchingResults> {
   console.log('🎯 Starting dog matching process for', dogs.length, 'dogs');
   
@@ -97,7 +98,7 @@ export async function processDogMatching(
     topMatches.map(async (analysis, index) => {
       const dog = topDogs[index];
       try {
-        const reasoning = await generateTop3Reasoning(dog, analysis, effectivePrefs);
+        const reasoning = await generateTop3Reasoning(dog, analysis, effectivePrefs, { useAi: options.useAi });
         return {
           ...analysis,
           reasons: {

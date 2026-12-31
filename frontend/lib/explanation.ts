@@ -9,15 +9,6 @@ import { runTextResponse, isOpenAIConfigured } from './openai-client';
 import { sanitizeDescription } from './utils/description-sanitizer';
 import { getDogPronouns, applyDogPronouns, normalizeDogGender } from './utils/pronouns';
 
-function resolveApiUrl(path: string): string {
-  if (typeof window === 'undefined') {
-    const base = process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL || 'http://localhost:3000';
-    const normalized = String(base).startsWith('http') ? String(base) : `https://${base}`;
-    return `${normalized}${path}`;
-  }
-  return path;
-}
-
 /**
  * Explanation Layer
  * LLM-powered explanation generation with guardrails and fallbacks
@@ -195,8 +186,10 @@ function parseJSONResponse(response: string): any {
 export async function generateTop3Reasoning(
   dog: Dog, 
   analysis: DogAnalysis, 
-  effectivePrefs: EffectivePreferences
+  effectivePrefs: EffectivePreferences,
+  options: { useAi?: boolean } = {}
 ): Promise<{ primary: string; additional: string[]; concerns: string[] }> {
+  const useAi = options.useAi !== false;
   const BODY_CAP = COPY_MAX.TOP - 1; // leave room to append final period
   const debug = (() => {
     if (typeof window !== 'undefined') {
@@ -258,6 +251,10 @@ export async function generateTop3Reasoning(
     const isServerSide = typeof window === 'undefined';
     let raw: string;
     
+    if (!useAi) {
+      // The caller is not allowed to spend on the AI provider for this request.
+      throw new Error('AI step skipped for this request');
+    }
     if (isServerSide && isOpenAIConfigured()) {
       // Direct OpenAI call - much faster, no HTTP overhead
       const messages = buildReasoningMessages(prompt, {
@@ -272,41 +269,8 @@ export async function generateTop3Reasoning(
         temperature: 0.4,
       });
     } else {
-      // HTTP API call (client-side or fallback)
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000); // 15 second timeout
-      try {
-        const pronounPayload = {
-          subject: pronouns.subject,
-          object: pronouns.object,
-          possessiveAdjective: pronouns.possessiveAdjective,
-          possessive: pronouns.possessive,
-          reflexive: pronouns.reflexive,
-          noun: pronouns.noun,
-          gender: pronouns.gender,
-          subjectCapitalized: pronouns.subjectCapitalized,
-          objectCapitalized: pronouns.objectCapitalized,
-          possessiveAdjectiveCapitalized: pronouns.possessiveAdjectiveCapitalized
-        };
-        const response = await fetch(resolveApiUrl('/api/ai-reasoning'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt,
-            type: 'free',
-            max_tokens: 220,
-            temperature: 0.4,
-            pronouns: pronounPayload,
-            dogName: dog.name
-          }),
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(`AI service error: ${response.status}`);
-        const data = await response.json();
-        raw = typeof data.reasoning === 'string' ? data.reasoning : '';
-      } finally {
-        clearTimeout(timeoutId);
-      }
+      // No AI provider here. The catch below turns this into the fallback text.
+      throw new Error('AI provider is not configured');
     }
     
     const parsed = parseJSONResponse(raw);

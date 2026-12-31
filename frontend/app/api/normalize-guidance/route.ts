@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runResponse, isOpenAIConfigured } from '@/lib/openai-client';
+import { checkAiBudget } from '@/lib/api/ai-budget';
 import { detectNormPrefsContradictions } from '@/lib/utils/detect-contradictions';
 
 export type NormPrefs = {
@@ -11,9 +12,24 @@ export type NormPrefs = {
   warnings?: string[];
 };
 
+// Free text from the search form. Longer input is not sent to the AI provider.
+const MAX_GUIDANCE_LENGTH = 2000;
+
 export async function POST(req: NextRequest) {
   try {
     const { guidance } = await req.json();
+
+    if (typeof guidance !== 'string' || guidance.length > MAX_GUIDANCE_LENGTH) {
+      return NextResponse.json({} as NormPrefs);
+    }
+
+    // Over the allowance, or the limit store is unavailable: skip the AI check.
+    // The search page treats an empty answer as "no warnings".
+    const budget = await checkAiBudget(req, 'normalize-guidance');
+    if (!budget.allowed) {
+      console.log(`normalize-guidance: AI step skipped: ${budget.reason}`);
+      return NextResponse.json({} as NormPrefs);
+    }
 
     // Check if OpenAI is configured
     if (!isOpenAIConfigured()) {
