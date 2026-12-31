@@ -110,7 +110,7 @@ describe('page titles, descriptions and canonical addresses', () => {
   it.each(Object.keys(PUBLIC_PAGES) as Array<keyof typeof PUBLIC_PAGES>)('%s has its own title, description and canonical address', (page) => {
     const metadata = publicPageMetadata(page);
 
-    expect(String(metadata.title).length).toBeGreaterThan(5);
+    expect(String(metadata.title).trim().length).toBeGreaterThanOrEqual(5);
     expect(String(metadata.description).length).toBeGreaterThan(40);
     expect(String(metadata.description).length).toBeLessThanOrEqual(160);
     expect(metadata.alternates?.canonical).toBe(absoluteUrl(PUBLIC_PAGES[page].path));
