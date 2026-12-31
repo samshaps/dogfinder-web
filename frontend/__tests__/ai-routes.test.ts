@@ -11,11 +11,24 @@ const mocks = vi.hoisted(() => ({
   storeInferredTraits: vi.fn(),
   getInferredTraits: vi.fn(),
   searchDogs: vi.fn(),
+  configured: true,
+  matchingCalls: [] as unknown[][],
 }));
 
 vi.mock('@/lib/api/ai-budget', () => ({ checkAiBudget: mocks.checkAiBudget }));
+// The real matching step, with a record of what the route hands it.
+vi.mock('@/lib/matching-flow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/matching-flow')>();
+  return {
+    ...actual,
+    processDogMatching: (...args: Parameters<typeof actual.processDogMatching>) => {
+      mocks.matchingCalls.push(args);
+      return actual.processDogMatching(...args);
+    },
+  };
+});
 vi.mock('@/lib/openai-client', () => ({
-  isOpenAIConfigured: () => true,
+  isOpenAIConfigured: () => mocks.configured,
   runTextResponse: mocks.runTextResponse,
   runResponse: mocks.runResponse,
   runStructuredResponse: vi.fn(),
@@ -57,6 +70,8 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  mocks.configured = true;
+  mocks.matchingCalls.length = 0;
   mocks.checkAiBudget.mockReset().mockResolvedValue({ allowed: true, reason: 'ok' });
   mocks.runTextResponse.mockReset().mockResolvedValue(JSON.stringify({ text: AI_TEXT, cited: ['quiet'] }));
   mocks.runResponse.mockReset().mockResolvedValue({ output_text: JSON.stringify({ energy: 'low', notes: ['calm → low'] }) });
@@ -149,6 +164,78 @@ describe('POST /api/match-dogs', () => {
     expect(mocks.runTextResponse).not.toHaveBeenCalled();
   });
 
+  it('keeps every AI prompt small however large the request is', async () => {
+    const huge = 'x'.repeat(300_000);
+    // 300,000-character strings in the single fields, and long lists of 3,000-character items.
+    const hugeList = Array.from({ length: 300 }, (_, i) => `${i}${'y'.repeat(3000)}`);
+    const bigDogs = dogs.slice(0, 3).map((dog) => ({
+      ...dog, name: `${dog.name}${huge}`, breeds: [`Poodle ${huge}`, ...hugeList], temperament: ['quiet', ...hugeList], tags: hugeList,
+      rawDescription: huge, gender: huge, city: huge, extra: huge,
+    }));
+    const bigPrefs = { ...userPreferences, breedsInclude: ['Goldendoodle', 'Husky', 'Poodle', ...hugeList], breedsExclude: [], guidance: huge, zipCodes: ['10001'] };
+
+    const response = await matchDogs(post('/api/match-dogs', { userPreferences: bigPrefs, dogs: bigDogs }));
+
+    expect(response.status).toBe(200);
+    expect(mocks.runTextResponse).toHaveBeenCalled();
+    for (const call of mocks.runTextResponse.mock.calls) {
+      expect(JSON.stringify(call).length).toBeLessThan(20_000);
+    }
+    const body = await response.json();
+    expect(JSON.stringify(body.results.topMatches).length).toBeLessThan(20_000);
+
+    // The matching step is given the checked copy of the request, not the request itself.
+    const [handedPrefs, handedDogs] = mocks.matchingCalls[0] as [any, any[]];
+    expect(JSON.stringify([handedPrefs, handedDogs]).length).toBeLessThan(60_000);
+    expect(handedDogs[0].name.length).toBeLessThanOrEqual(120);
+    expect(handedDogs[0]).not.toHaveProperty('extra');
+    expect(handedPrefs.guidance.length).toBeLessThanOrEqual(2000);
+  }, 30_000);
+
+  it.each([
+    ['a dog that is not an object', { userPreferences, dogs: ['Buddy'] }],
+    ['breeds that are not a list', { userPreferences, dogs: [{ ...dogs[0], breeds: 'Poodle' }] }],
+    ['a name that is not text', { userPreferences, dogs: [{ ...dogs[0], name: { $ne: 1 } }] }],
+    ['a breed that is not text', { userPreferences, dogs: [{ ...dogs[0], breeds: [['Poodle']] }] }],
+    ['preferences that are not an object', { userPreferences: 'anything', dogs }],
+    ['a preference list that is not a list', { userPreferences: { ...userPreferences, breedsInclude: 'Poodle' }, dogs }],
+  ])('refuses %s before any budget or AI call', async (_name, body) => {
+    const response = await matchDogs(post('/api/match-dogs', body));
+
+    expect(response.status).toBe(400);
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+    expect(mocks.runTextResponse).not.toHaveBeenCalled();
+  });
+
+  it('spends no budget when there are no dogs', async () => {
+    const response = await matchDogs(post('/api/match-dogs', { userPreferences, dogs: [] }));
+
+    expect(response.status).toBe(200);
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+    expect(mocks.runTextResponse).not.toHaveBeenCalled();
+  });
+
+  it('spends no budget when there is no AI provider to call', async () => {
+    mocks.configured = false;
+
+    const { response, body } = await run();
+
+    expect(response.status).toBe(200);
+    expect(body.results.topMatches.length).toBeGreaterThan(0);
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+    expect(mocks.runTextResponse).not.toHaveBeenCalled();
+  });
+
+  it('answers a failure with a fixed message, never the error text', async () => {
+    mocks.checkAiBudget.mockRejectedValue(new Error('invalid URL. Received: "store.internal.example:6379/secret-path"'));
+
+    const { response, body } = await run();
+
+    expect(response.status).toBe(500);
+    expect(body.error).toBe('Dog matching failed');
+    expect(JSON.stringify(body)).not.toMatch(/store\.internal|secret-path|Received/);
+  });
+
   it('accepts a list at the cap', async () => {
     const many = Array.from({ length: 200 }, (_, i) => ({ ...dogs[0], id: String(i) }));
     expect((await matchDogs(post('/api/match-dogs', { userPreferences, dogs: many }))).status).toBe(200);
@@ -191,6 +278,26 @@ describe('POST /api/normalize-guidance', () => {
     expect(body).toEqual({});
     expect(mocks.checkAiBudget).not.toHaveBeenCalled();
     expect(mocks.runResponse).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['empty text', ''],
+    ['only spaces', '   \n  '],
+  ])('spends no budget on %s', async (_name, guidance) => {
+    const { body } = await run(guidance);
+
+    expect(body).toEqual({});
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+    expect(mocks.runResponse).not.toHaveBeenCalled();
+  });
+
+  it('spends no budget when there is no AI provider to call', async () => {
+    mocks.configured = false;
+
+    const { body } = await run('a calm dog please');
+
+    expect(body).toEqual({});
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
   });
 
   it('accepts text at the cap', async () => {

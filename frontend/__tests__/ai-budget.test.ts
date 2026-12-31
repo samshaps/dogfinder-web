@@ -5,6 +5,7 @@ const store = vi.hoisted(() => ({
   limit: vi.fn<(prefix: string, id: string) => Promise<LimitResult>>(),
   set: vi.fn(),
   built: [] as Array<{ prefix: string; limiter: unknown; timeout?: number }>,
+  fromEnvError: null as Error | null,
 }));
 
 vi.mock('@upstash/ratelimit', () => ({
@@ -22,7 +23,12 @@ vi.mock('@upstash/ratelimit', () => ({
   },
 }));
 vi.mock('@upstash/redis', () => ({
-  Redis: { fromEnv: () => ({ set: (...args: unknown[]) => store.set(...args) }) },
+  Redis: {
+    fromEnv: () => {
+      if (store.fromEnvError) throw store.fromEnvError;
+      return { set: (...args: unknown[]) => store.set(...args) };
+    },
+  },
 }));
 
 import {
@@ -32,6 +38,7 @@ import {
   SITE_DAILY_CEILING,
   STORE_TIMEOUT_MS,
   VISITOR_LIMITS,
+  visitorKey,
 } from '@/lib/api/ai-budget';
 
 const savedEnv = { ...process.env };
@@ -53,6 +60,7 @@ function answers(byPrefix: Record<string, LimitResult | Error>) {
 beforeEach(() => {
   resetAiBudgetForTests();
   store.built.length = 0;
+  store.fromEnvError = null;
   store.limit.mockReset().mockResolvedValue({ success: true });
   store.set.mockReset().mockResolvedValue('OK');
   process.env.UPSTASH_REDIS_REST_URL = 'https://store.example.test';
@@ -88,6 +96,41 @@ describe('clientAddress', () => {
   });
 });
 
+describe('visitorKey', () => {
+  it('keeps an IPv4 address as it is', () => {
+    expect(visitorKey('203.0.113.7')).toBe('203.0.113.7');
+    expect(visitorKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(visitorKey('unknown')).toBe('unknown');
+  });
+
+  it('counts every IPv6 address in one /64 as the same visitor', () => {
+    const key = visitorKey('2001:db8:abcd:12::1');
+    expect(key).toBe('2001:db8:abcd:12::/64');
+    for (const address of ['2001:db8:abcd:12:ffff:ffff:ffff:ffff', '2001:0DB8:ABCD:0012:0:0:0:9', '[2001:db8:abcd:12::beef]', '2001:db8:abcd:12:1:2:3:4%eth0']) {
+      expect(visitorKey(address)).toBe(key);
+    }
+  });
+
+  it('keeps different /64 blocks apart', () => {
+    expect(visitorKey('2001:db8:abcd:13::1')).not.toBe(visitorKey('2001:db8:abcd:12::1'));
+    expect(visitorKey('::1')).toBe('0:0:0:0::/64');
+    expect(visitorKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+  });
+
+  it('falls back to the text itself for anything it cannot read as an address', () => {
+    expect(visitorKey('not:an:address')).toBe('not:an:address');
+    expect(visitorKey('1::2::3')).toBe('1::2::3');
+  });
+
+  it('is what the limiter is asked about', async () => {
+    await checkAiBudget(request({ 'x-forwarded-for': '2001:db8:abcd:12:aaaa:bbbb:cccc:dddd' }), 'match-dogs');
+    await checkAiBudget(request({ 'x-forwarded-for': '2001:db8:abcd:12::1' }), 'match-dogs');
+
+    const visitorIds = store.limit.mock.calls.filter(([prefix]) => prefix !== 'ai:site').map(([, id]) => id);
+    expect(new Set(visitorIds)).toEqual(new Set(['2001:db8:abcd:12::/64']));
+  });
+});
+
 describe('checkAiBudget', () => {
   it('allows a request inside every limit, counting it per visitor and site-wide', async () => {
     expect(await checkAiBudget(request(), 'match-dogs')).toEqual({ allowed: true, reason: 'ok' });
@@ -102,14 +145,14 @@ describe('checkAiBudget', () => {
   it('builds the limiters with the agreed numbers and a one-second timeout', async () => {
     await checkAiBudget(request(), 'match-dogs');
 
-    expect(VISITOR_LIMITS['match-dogs']).toEqual({ burst: [20, '10 m'], daily: 100 });
-    expect(VISITOR_LIMITS['normalize-guidance']).toEqual({ burst: [20, '10 m'], daily: 100 });
-    expect(VISITOR_LIMITS['dog-traits'].burst).toEqual([30, '10 m']);
+    expect(VISITOR_LIMITS['match-dogs']).toEqual({ burst: [20, '10 m'], daily: 40 });
+    expect(VISITOR_LIMITS['normalize-guidance']).toEqual({ burst: [20, '10 m'], daily: 40 });
+    expect(VISITOR_LIMITS['dog-traits']).toEqual({ burst: [30, '10 m'], daily: 150 });
     expect(SITE_DAILY_CEILING).toBe(500);
     expect(STORE_TIMEOUT_MS).toBe(1000);
     expect(store.built).toEqual([
       { prefix: 'ai:match-dogs:burst', limiter: { kind: 'sliding', tokens: 20, window: '10 m' }, timeout: 1000 },
-      { prefix: 'ai:match-dogs:daily', limiter: { kind: 'fixed', tokens: 100, window: '1 d' }, timeout: 1000 },
+      { prefix: 'ai:match-dogs:daily', limiter: { kind: 'fixed', tokens: 40, window: '1 d' }, timeout: 1000 },
       { prefix: 'ai:site', limiter: { kind: 'fixed', tokens: 500, window: '1 d' }, timeout: 1000 },
     ]);
   });
@@ -147,6 +190,37 @@ describe('checkAiBudget', () => {
     store.set.mockRejectedValue(new Error('store down'));
 
     expect(await checkAiBudget(request(), 'match-dogs')).toEqual({ allowed: false, reason: 'site_ceiling' });
+  });
+
+  it('does not wait on a marker write that never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      answers({ 'ai:site': { success: false } });
+      store.set.mockReturnValue(new Promise(() => {}));
+
+      const pending = checkAiBudget(request(), 'match-dogs');
+      await vi.advanceTimersByTimeAsync(STORE_TIMEOUT_MS + 1);
+
+      expect(await pending).toEqual({ allowed: false, reason: 'site_ceiling' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves one visitor unable to use up the site ceiling alone', () => {
+    const perVisitorDaily = Object.values(VISITOR_LIMITS).reduce((sum, limit) => sum + limit.daily, 0);
+    expect(perVisitorDaily).toBe(230);
+    expect(perVisitorDaily).toBeLessThan(SITE_DAILY_CEILING / 2);
+  });
+
+  it('says no, without throwing or logging the address, when the store address is malformed', async () => {
+    process.env.UPSTASH_REDIS_REST_URL = 'store.internal.example:6379/secret-path';
+    store.fromEnvError = new Error(`Upstash Redis client was passed an invalid URL. You should pass a URL starting with https. Received: "${process.env.UPSTASH_REDIS_REST_URL}".`);
+
+    await expect(checkAiBudget(request(), 'match-dogs')).resolves.toEqual({ allowed: false, reason: 'store_error' });
+    expect(store.limit).not.toHaveBeenCalled();
+    expect(errors.join('\n')).not.toContain('store.internal');
+    expect(errors.join('\n')).not.toContain('secret-path');
   });
 
   it('says no, and builds nothing, when the store is not configured', async () => {

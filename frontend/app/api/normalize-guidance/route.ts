@@ -23,17 +23,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({} as NormPrefs);
     }
 
+    // The allowance is spent only when an AI call can follow: nothing to read, or
+    // no provider, costs nothing.
+    if (guidance.trim().length === 0) {
+      return NextResponse.json({} as NormPrefs);
+    }
+    if (!isOpenAIConfigured()) {
+      console.warn('OpenAI not configured, returning empty preferences');
+      return NextResponse.json({} as NormPrefs);
+    }
+
     // Over the allowance, or the limit store is unavailable: skip the AI check.
     // The search page treats an empty answer as "no warnings".
     const budget = await checkAiBudget(req, 'normalize-guidance');
     if (!budget.allowed) {
       console.log(`normalize-guidance: AI step skipped: ${budget.reason}`);
-      return NextResponse.json({} as NormPrefs);
-    }
-
-    // Check if OpenAI is configured
-    if (!isOpenAIConfigured()) {
-      console.warn('OpenAI not configured, returning empty preferences');
       return NextResponse.json({} as NormPrefs);
     }
 

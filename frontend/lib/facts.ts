@@ -7,6 +7,17 @@ export type FactPack = {
   banned: string[];
 };
 
+export const FACT_LIMITS = { items: 40, itemLength: 80 } as const;
+
+/** Unique, non-empty facts, each cut to a fixed length, and no more than a fixed number. */
+function boundedFacts(values: unknown[]): string[] {
+  const facts = values
+    .filter((value): value is string => typeof value === 'string')
+    .map((value) => value.replace(/\s+/g, ' ').trim().slice(0, FACT_LIMITS.itemLength))
+    .filter(Boolean);
+  return [...new Set(facts)].slice(0, FACT_LIMITS.items);
+}
+
 export function buildFactPack(eff: EffectivePreferences, dog: Dog): FactPack {
   const prefs: string[] = [];
   const dogTraits: string[] = [];
@@ -84,12 +95,15 @@ export function buildFactPack(eff: EffectivePreferences, dog: Dog): FactPack {
   }
   if (dog.hypoallergenic) dogTraits.push('hypoallergenic');
   if (dog.barky === false) dogTraits.push('not barky');
-  for (const t of dog.temperament ?? []) dogTraits.push(t.toLowerCase());
-  for (const b of dog.breeds ?? []) dogTraits.push(b.toLowerCase());
+  // Breeds first, so a long temperament list cannot push them past the limit.
+  for (const b of (dog.breeds ?? []).slice(0, 6)) dogTraits.push(String(b).toLowerCase());
+  for (const t of (dog.temperament ?? []).slice(0, FACT_LIMITS.items)) dogTraits.push(String(t).toLowerCase());
 
+  // Everything here goes into an AI prompt. Requests are limited before they get
+  // this far; this is the second line, so no caller can send an unbounded prompt.
   return {
-    prefs: [...new Set(prefs)],
-    dogTraits: [...new Set(dogTraits)],
+    prefs: boundedFacts(prefs),
+    dogTraits: boundedFacts(dogTraits),
     banned,
   };
 }
