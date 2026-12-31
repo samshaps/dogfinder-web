@@ -1,0 +1,114 @@
+# Decision Log
+
+Newest first. One entry per decision. Record rejections as well as approvals,
+and always the reason, so a later session can tell a settled question from one
+that was never considered.
+
+Format:
+
+```
+## YYYY-MM-DD — Short title
+- Decided by: Sam | Board | CEO | <role>
+- Decision: what was decided
+- Why: the reasoning and evidence
+- Revisit: when or under what condition, if any
+```
+
+---
+
+## 2026-12-31 — The drafting session becomes the CEO
+- Decided by: Sam
+- Decision: the session that drafted these files as co-founder continues as
+  the CEO. No separate CEO session is created for now.
+- Why: it already holds the context and the CTO already reports to it, so
+  there is no handoff in which to lose anything.
+- Revisit: if the session becomes unreliable, or to test whether `company/`
+  alone is enough for a fresh agent to run on.
+
+## 2026-12-31 — CTO brought on; first assignment accepted
+- Decided by: CEO, on Sam's instruction to bring on the CTO
+- Decision: the CTO's first work is (A) fixing the two failures in the daily
+  email alert job, with tests and a pull request, and (B) a written
+  merge-or-close recommendation for every in-flight branch. Proposals for the
+  rest of T2 follow; none of that work starts until the CEO accepts it.
+- Why: both are named in T2, and the email job failing daily is the most
+  visible fault in a product meant as a showcase.
+
+## 2026-12-31 — Targets and governance ratified
+- Decided by: Sam
+- Decision: TARGETS.md and GOVERNANCE.md are in force as written.
+- Why: Sam's ratification after review.
+- Revisit: the provisional numbers in T3 and T4, once the first scorecard gives
+  a baseline.
+
+## 2026-12-31 — `company/` stays in the public repository for now
+- Decided by: Sam
+- Decision: keep these files in the public repository.
+- Why: Sam is content with it being visible for now.
+- Consequence: write everything here as something an employer may read. No
+  personal data, no secrets, no customer details.
+- Revisit: if Sam asks, or before anything sensitive would need recording.
+
+## 2026-12-31 — The showcase is for employers
+- Decided by: Sam
+- Decision: the audience for the showcase is prospective employers.
+- Why: Sam's answer.
+- Consequence: what counts is a product that works when someone tries it, real
+  numbers, and a clear record of what was decided and why. Anything an employer
+  might open (the site, the repository, these files) should be accurate and
+  free of personal data.
+
+## 2026-12-31 — Staging merges belong to the CTO and CPO, not the CEO
+- Decided by: Sam
+- Decision: the CTO approves merges to `staging`; the CPO also accepts changes
+  users will see. The CEO has no part in approving code or product changes.
+- Why: Sam's challenge to the first draft. Approving a change is a judgement
+  about the code and the product, which those roles own. The CEO decides what
+  gets worked on, not whether a given change is good.
+
+## 2026-12-31 — Purpose: showcase first, income second
+- Decided by: Sam
+- Decision: DogYenta is primarily a showcase and secondarily a source of income.
+- Why: Sam's stated priority.
+- Consequence: when the two pull apart, choose what makes the product and its
+  results more credible to someone evaluating the work. Real usage and honest
+  numbers serve both aims; vanity numbers serve neither.
+
+## 2026-12-31 — Budget: up to about $500 per experiment, judged on ROAS
+- Decided by: Sam
+- Decision: Sam will consider spending proposals framed around return on ad
+  spend. The ceiling is about $500 per experiment. More is available for an
+  experiment that has already shown it works.
+- Why: Sam's stated limit.
+- Consequence: this is a ceiling for proposals, not pre-approval. Each
+  experiment still needs Sam's approval before any money is spent, and must
+  state its budget, its stop condition and the return it expects.
+
+## 2026-12-31 — Agents will be given full access to company systems
+- Decided by: Sam
+- Decision: Sam will grant any agent full access to the systems it needs
+  (Umami, Supabase, Stripe, Resend and others).
+- Why: Sam's instruction.
+- Consequence: access is not authority. An agent able to change Stripe or
+  production data still needs Sam's approval to do so, per GOVERNANCE.md.
+  As of this entry the access has not yet been set up.
+
+## 2026-12-31 — Start with three roles, not a full C-suite
+- Decided by: co-founder agent (ratified by Sam 2026-12-31)
+- Decision: bring on CTO, CPO and CMO in that order. No CFO or COO.
+- Why: a role with a title produces proposals whether or not the business needs
+  them. There is no revenue or spend to manage yet, and the CEO can cover both.
+- Revisit: when there is monthly revenue or an approved budget to manage.
+
+## 2026-12-31 — Fix and measure before growing
+- Decided by: co-founder agent (ratified by Sam 2026-12-31)
+- Decision: T1 (numbers) and T2 (reliability) come before T3 and T4.
+- Why: the daily email job fails every run and no usage numbers are visible.
+  Traffic sent now could not be measured or served properly.
+- Revisit: no.
+
+## 2026-12-31 — Company files drafted before any agents are brought on
+- Decided by: Sam
+- Decision: the co-founder agent drafts `/company` first; role agents are
+  brought on afterwards to execute against it.
+- Why: Sam's instruction.
