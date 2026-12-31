@@ -31,9 +31,11 @@ finding out whether anyone wants this, and then getting it in front of them.
 | --- | --- |
 | Development stopped in March 2026 | Last commit on `main` is 2026-03-13 |
 | Growth work is built but not shipped | `claude/affectionate-cannon-xdt2bk`, 5 commits from 2026-11-07: programmatic `/adopt` SEO pages, sitemap, robots, and a keyword research run (7,306 queries, Google Ads import files). Never merged, no pull request |
-| Production may be behind staging | `staging` is 9 commits ahead of `main` (last 2026-03-14) |
+| Production is behind staging | `staging` is 9 commits ahead of `main` (last 2026-03-14): stories 3-1 to 3-5, never promoted. Since PR #7 merged, `staging` is also 7 behind (company files only). See `reports/2026-12-31-cto-branches.md` |
 | One pull request has been open nine months | PR #6, doodle breed pre-filter fix, opened March 2026 |
 | The daily email job fails every day | Vercel runtime errors on `/api/cron/email-alerts`, last 7 days: 7 failures writing the email event (an email address is passed where a user UUID is expected), and 6 "Invalid url" template validation failures for dog links |
+| The cause of the email failures is known and a fix is in review | PR #8, not yet in production. Root causes and evidence in `reports/2026-12-31-cto.md` |
+| A failing alert run looks healthy to Vercel | The cron returns HTTP 200 with `errors: 1` in the body |
 | Email alert volume looks like one recipient | Error counts are about one per daily run. Consistent with a single subscriber, probably the founder. Not confirmed |
 | TLS verification is disabled somewhere in production | `NODE_TLS_REJECT_UNAUTHORIZED=0` warning on `/api/health`; set in or around `frontend/lib/db.ts` |
 | The sprint tracker is stale | `_bmad-output/.../sprint-status.yaml` lists four stories as ready-for-dev that are already merged |
