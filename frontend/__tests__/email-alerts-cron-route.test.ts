@@ -27,9 +27,8 @@ vi.mock('@/lib/stripe/plan-utils', () => ({ getUserPlan: getUserPlanMock }));
 // Per-test knobs for the mocked tables.
 let alertCadence: string = 'daily';
 let alertSettingsUpdateError: { message: string } | null = null;
-// Results for successive alert_settings updates (first = the claim, second = its
-// release). `rows: 0` is a guarded update that matched no row.
-let alertSettingsUpdateResults: Array<{ error?: { message: string } | null; rows?: number }> = [];
+// Results for successive alert_settings updates (first = the claim, second = its release).
+let alertSettingsUpdateResults: Array<{ error?: { message: string } | null }> = [];
 // What alert_settings holds before the run.
 let priorState: { last_sent_at_utc: string | null; last_seen_ids: unknown[] } = { last_sent_at_utc: null, last_seen_ids: [] };
 // created_at of the user's latest alert_sent row in email_events, if any.
@@ -40,8 +39,6 @@ let alertUserIds: string[] = [];
 const sideEffects: string[] = [];
 
 const alertSettingsUpdate = vi.fn();
-// The guard on each update: which last_sent_at_utc the row had to hold.
-const alertSettingsUpdateGuards: Array<string | null | undefined> = [];
 function tableMock(table: string) {
   if (table === 'alert_settings') {
     return {
@@ -54,22 +51,9 @@ function tableMock(table: string) {
       update: (values: unknown) => {
         alertSettingsUpdate(values);
         sideEffects.push('state-write');
-        const index = alertSettingsUpdateGuards.push(undefined) - 1;
         const queued = alertSettingsUpdateResults.shift();
         const error = queued ? queued.error ?? null : alertSettingsUpdateError;
-        const rows = queued?.rows ?? 1;
-        const chain: any = {
-          eq: (column: string, value: string) => {
-            if (column === 'last_sent_at_utc') alertSettingsUpdateGuards[index] = value;
-            return chain;
-          },
-          is: (column: string, value: null) => {
-            if (column === 'last_sent_at_utc') alertSettingsUpdateGuards[index] = value;
-            return chain;
-          },
-          select: () => Promise.resolve({ data: error ? null : Array.from({ length: rows }, () => ({ user_id: USER_ID })), error }),
-        };
-        return chain;
+        return { eq: () => Promise.resolve({ error }) };
       },
     };
   }
@@ -128,7 +112,6 @@ describe('/api/cron/email-alerts route', () => {
     alertCadence = 'daily';
     alertSettingsUpdateError = null;
     alertSettingsUpdateResults = [];
-    alertSettingsUpdateGuards.length = 0;
     priorState = { last_sent_at_utc: null, last_seen_ids: [] };
     latestAlertSentAt = null;
     alertUserIds = [USER_ID];
@@ -311,37 +294,6 @@ describe('/api/cron/email-alerts route', () => {
       expect(options.idempotencyKey).not.toContain('@');
     });
 
-    it('claims only if the saved state is still what the run read', async () => {
-      withPriorSend();
-      sendOk();
-
-      await GET(cronRequest());
-
-      expect(alertSettingsUpdateGuards).toEqual([PRIOR.last_sent_at_utc]);
-    });
-
-    it('claims a never-sent user only while last_sent_at_utc is still null', async () => {
-      sendOk();
-
-      await GET(cronRequest());
-
-      expect(alertSettingsUpdateGuards).toEqual([null]);
-    });
-
-    it('sends nothing when another run changed the saved state first, and reports an error', async () => {
-      withPriorSend();
-      sendOk();
-      alertSettingsUpdateResults = [{ rows: 0 }];
-
-      const response = await GET(cronRequest());
-      const body = await response.json();
-
-      expect(sendDogMatchAlertMock).not.toHaveBeenCalled();
-      expect(response.status).toBe(500);
-      expect(body.results[0].status).toBe('claim_conflict');
-      expect(alertSettingsUpdate).toHaveBeenCalledTimes(1);
-    });
-
     it('sends nothing when the sent state cannot be saved first, and reports the run as failed', async () => {
       sendOk();
       alertSettingsUpdateError = { message: 'permission denied for table alert_settings' };
@@ -355,7 +307,7 @@ describe('/api/cron/email-alerts route', () => {
       expect(body.results[0].status).toBe('claim_failed');
     });
 
-    it('puts the previous state back when the send fails, and only if the claim is still its own', async () => {
+    it('puts the previous state back when the send fails, so the dogs go out on the next run', async () => {
       withPriorSend();
       sendDogMatchAlertMock.mockResolvedValue({ success: false, error: 'Validation failed: matches.1.url: Invalid url' });
 
@@ -366,8 +318,6 @@ describe('/api/cron/email-alerts route', () => {
       expect(body.results[0].status).toBe('error');
       expect(alertSettingsUpdate).toHaveBeenCalledTimes(2);
       expect(alertSettingsUpdate.mock.calls[1][0]).toEqual(PRIOR);
-      // The release is guarded by this run's own claim time.
-      expect(alertSettingsUpdateGuards).toEqual([PRIOR.last_sent_at_utc, RUN.toISOString()]);
     });
 
     it('puts the previous state back when something after the claim throws', async () => {
@@ -397,15 +347,6 @@ describe('/api/cron/email-alerts route', () => {
       expect(response.status).toBe(500);
       expect(body.results[0].status).toBe('error_claim_not_released');
       expect(logged.some((line) => line.includes('Could not release the send claim'))).toBe(true);
-    });
-
-    it('does not undo a claim that another run has since replaced', async () => {
-      sendDogMatchAlertMock.mockResolvedValue({ success: false, error: 'Resend rejected the request' });
-      alertSettingsUpdateResults = [{}, { rows: 0 }];
-
-      const body = await (await GET(cronRequest())).json();
-
-      expect(body.results[0].status).toBe('error_claim_not_released');
     });
 
     it('retries with the same key and the same reuse object, so the request body is built once', async () => {

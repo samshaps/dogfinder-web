@@ -498,34 +498,21 @@ async function handleCronJob(request: NextRequest) {
           ...dogsToSend.map((dog: any) => dog.id)
         ].slice(-100); // Keep only last 100 IDs
 
-        // The claim only applies if last_sent_at_utc is still what this run
-        // read, and the release only if it is still this run's claim, so two
-        // overlapping runs cannot overwrite or undo each other's send.
-        const claimedAt = new Date().toISOString();
         const claimed = await writeAlertState(client, (alertSetting as any).user_id, {
-          last_sent_at_utc: claimedAt,
+          last_sent_at_utc: new Date().toISOString(),
           last_seen_ids: newLastSeenIds,
-        }, previousState.last_sent_at_utc);
+        });
         if (!claimed.ok) {
+          console.error(`❌ Could not record the send for user ${userRef}; not sending:`, claimed.error);
           errors++;
-          if (claimed.conflict) {
-            console.error(`❌ Another run changed the saved state for user ${userRef} during this run; not sending`);
-            results.push({
-              user: userRef,
-              status: 'claim_conflict',
-              error: 'The saved state changed during this run, so another run is handling this user; nothing was sent by this one',
-            });
-          } else {
-            console.error(`❌ Could not record the send for user ${userRef}; not sending:`, claimed.error);
-            results.push({
-              user: userRef,
-              status: 'claim_failed',
-              error: 'Could not save last_sent_at_utc and last_seen_ids before sending; nothing was sent',
-            });
-          }
+          results.push({
+            user: userRef,
+            status: 'claim_failed',
+            error: 'Could not save last_sent_at_utc and last_seen_ids before sending; nothing was sent',
+          });
           continue;
         }
-        claim.release = () => writeAlertState(client, (alertSetting as any).user_id, previousState, claimedAt);
+        claim.release = () => writeAlertState(client, (alertSetting as any).user_id, previousState);
 
         const emailResult = await sendEmailWithRetry({
           user: {
@@ -677,30 +664,21 @@ function isValidCronAuth(authHeader: string | null, secret: string): boolean {
 }
 
 type AlertState = { last_sent_at_utc: string | null; last_seen_ids: unknown[] };
-type StateWrite = { ok: boolean; conflict?: boolean; error?: unknown };
+type StateWrite = { ok: boolean; error?: unknown };
 type AlertClaim = { release: null | (() => Promise<StateWrite>) };
 
 /**
- * Write last_sent_at_utc and last_seen_ids for one user, but only if
- * last_sent_at_utc still holds `expectedLastSentAt`. No row updated means
- * another run changed it first (`conflict`). Supabase reports a failed write in
- * `error` rather than by throwing, so both are handled.
+ * Write last_sent_at_utc and last_seen_ids for one user. Supabase reports a
+ * failed write in `error` rather than by throwing, so both are handled.
+ *
+ * The write is not conditional on the row's previous value, so two runs that
+ * overlap can each write a claim; the idempotency key is what stops a second
+ * email on the same day in that case.
  */
-async function writeAlertState(
-  client: any,
-  userId: string,
-  state: AlertState,
-  expectedLastSentAt: string | null
-): Promise<StateWrite> {
+async function writeAlertState(client: any, userId: string, state: AlertState): Promise<StateWrite> {
   try {
-    const update = client.from('alert_settings').update(state).eq('user_id', userId);
-    const guarded = expectedLastSentAt === null
-      ? update.is('last_sent_at_utc', null)
-      : update.eq('last_sent_at_utc', expectedLastSentAt);
-    const { data, error } = await guarded.select('user_id');
-    if (error) return { ok: false, error: describeErrorForLog(error) };
-    if (!Array.isArray(data) || data.length === 0) return { ok: false, conflict: true };
-    return { ok: true };
+    const { error } = await client.from('alert_settings').update(state).eq('user_id', userId);
+    return error ? { ok: false, error: describeErrorForLog(error) } : { ok: true };
   } catch (error) {
     return { ok: false, error: describeErrorForLog(error) };
   }
@@ -738,10 +716,7 @@ async function releaseClaim(claim: AlertClaim, userRef: string): Promise<boolean
   const released = await claim.release();
   claim.release = null;
   if (!released.ok) {
-    console.error(
-      `❌ Could not release the send claim for user ${userRef}; these dogs will not be re-sent:`,
-      released.conflict ? 'the saved state was changed by another run' : released.error
-    );
+    console.error(`❌ Could not release the send claim for user ${userRef}; these dogs will not be re-sent:`, released.error);
   }
   return released.ok;
 }
