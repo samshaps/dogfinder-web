@@ -6,7 +6,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProviders } from "@/components/AuthProviders";
 import Navigation from "@/components/Navigation";
 import { appConfig } from "@/lib/config";
-import { getSiteUrl, isIndexable } from "@/lib/seo/site";
+import { rootLayoutMetadata } from "@/lib/seo/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -18,16 +18,7 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  metadataBase: new URL(getSiteUrl()),
-  title: {
-    default: "DogYenta",
-    template: "%s | DogYenta",
-  },
-  description: "Find your perfect rescue dog with DogYenta",
-  // Staging, previews and local runs must not be indexed.
-  ...(isIndexable() ? {} : { robots: { index: false, follow: false } }),
-};
+export const metadata: Metadata = rootLayoutMetadata();
 
 export default function RootLayout({
   children,

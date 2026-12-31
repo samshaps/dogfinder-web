@@ -10,18 +10,40 @@ export const DEFAULT_SITE_URL = 'https://www.dogyenta.com';
 export const SITE_NAME = 'DogYenta';
 
 /**
+ * True for a host name that cannot be the public site: a local or private
+ * address, or a name that only resolves inside a network.
+ */
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (!host.includes('.') && !host.includes(':')) return true; // a bare machine name
+  if (host.includes(':')) {
+    // IPv6: loopback, unspecified, unique-local (fc00::/7) and link-local (fe80::/10).
+    return host === '::1' || host === '::' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith('::ffff:');
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+/**
  * The site address, without a trailing slash. NEXT_PUBLIC_BASE_URL overrides
- * the default when it is a full http(s) address that is not a local one.
+ * the default only when it is an https address on a public host: the
+ * production site is https, so anything else is a local or test value.
  */
 export function getSiteUrl(): string {
   const configured = (process.env.NEXT_PUBLIC_BASE_URL ?? '').trim();
   if (configured) {
     try {
       const url = new URL(configured);
-      const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-      if ((url.protocol === 'https:' || url.protocol === 'http:') && !local) {
-        return url.origin;
-      }
+      if (url.protocol === 'https:' && !isPrivateHost(url.hostname)) return url.origin;
     } catch {
       // Not an address: fall through to the default.
     }
@@ -32,6 +54,11 @@ export function getSiteUrl(): string {
 /**
  * Only the production deployment may be indexed. Staging, previews and local
  * runs are not: Vercel sets VERCEL_ENV to "production" on production alone.
+ *
+ * The noindex tag on each page is fixed when the site is built, from the
+ * VERCEL_ENV of that build. A build made anywhere that does not set it,
+ * including another host, marks every page noindex. That is deliberate: when
+ * in doubt the site stays out of search engines.
  */
 export function isIndexable(): boolean {
   return process.env.VERCEL_ENV === 'production';
@@ -60,6 +87,21 @@ export function findHref(prefill: { zip?: string; breed?: string } = {}): string
   if (prefill.breed) params.set('breed', prefill.breed);
   const query = params.toString();
   return query ? `/find?${query}` : '/find';
+}
+
+/**
+ * The metadata every page inherits from the root layout. It sets no canonical
+ * address: a canonical here would be inherited by every page that does not set
+ * its own, and would tell search engines they are all the home page.
+ */
+export function rootLayoutMetadata(): Metadata {
+  return {
+    metadataBase: new URL(getSiteUrl()),
+    title: { default: SITE_NAME, template: `%s | ${SITE_NAME}` },
+    description: 'Find your perfect rescue dog with DogYenta',
+    // Staging, previews and local runs must not be indexed.
+    ...(isIndexable() ? {} : { robots: { index: false, follow: false } }),
+  };
 }
 
 /** The public pages: the ones in the sitemap, each with its own title and description. */

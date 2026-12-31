@@ -5,6 +5,7 @@ import { useUser } from '@/lib/auth/user-context';
 import { getUserPlan } from '@/lib/stripe/plan-utils';
 import { PLANS } from '@/lib/stripe/config';
 import { trackEvent } from '@/lib/analytics/tracking';
+import { readPricingAction } from '@/lib/pricing-action';
 
 interface PlanInfo {
   planType: string;
@@ -49,7 +50,7 @@ function PricingPageContent() {
   useEffect(() => {
     // Read from the address bar, here in the effect, not with useSearchParams():
     // that hook makes Next.js leave the whole page out of the server HTML.
-    const action = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('action') : null;
+    const action = typeof window !== 'undefined' ? readPricingAction(window.location.search) : null;
     
     // Wait for user to be authenticated and user loading to complete.
     // We don't need to wait for plan info to load - checkout works independently.
