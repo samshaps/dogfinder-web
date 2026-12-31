@@ -16,6 +16,28 @@ Format:
 
 ---
 
+## 2026-12-31 — Code review of the alert email stack is complete
+- Decided by: CEO
+- Decision: PRs #8, #9, #12, #13 and #14 (and #11 with #6) have passed
+  independent review and need no further code changes before `staging`.
+  They are not yet cleared to merge: user-visible changes need product
+  acceptance, and there is no CPO. Waiting on Sam.
+- Why: a fourth and final check of PR #14 found every requested change done
+  correctly and no path to a wrong, duplicate or silently missing email;
+  222 tests pass and 15 of 18 deliberate breakages are caught.
+- Follow-up, not blocking: three test gaps; a failed event lookup is only a
+  warning; and the residual risks stated in PR #14.
+
+## 2026-12-31 — Overlap guard removed from PR #14
+- Decided by: CEO
+- Decision: the guard against two overlapping runs undoing each other's send
+  is left out of PR #14 and kept on branch `claude/cto-alert-claim-guard`,
+  with a proposal to revisit once the real table can be queried.
+- Why: the CTO flagged that it matches a timestamp against the exact text the
+  database returns and could not test that. A mismatch would make every run
+  send nothing. The overlap is narrow and unreproduced, and a same-day second
+  email is already stopped by the provider key.
+
 ## 2026-12-31 — Record the send before sending, and make a missed alert visible
 - Decided by: CEO
 - Decision: the alert job marks dogs as sent before it sends, and undoes that
