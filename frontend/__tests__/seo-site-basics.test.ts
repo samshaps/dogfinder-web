@@ -3,11 +3,20 @@
  * that nothing outside production can be indexed.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import path from 'path';
 import robots, { DISALLOWED_PATHS } from '@/app/robots';
 import sitemap from '@/app/sitemap';
-import { absoluteUrl, DEFAULT_SITE_URL, getSiteUrl, isIndexable, PUBLIC_PAGES, publicPageMetadata } from '@/lib/seo/site';
+import { absoluteUrl, DEFAULT_SITE_URL, getSiteUrl, isIndexable, PUBLIC_PAGES, publicPageMetadata, rootLayoutMetadata } from '@/lib/seo/site';
+import { readPricingAction } from '@/lib/pricing-action';
+
+function listFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = path.join(dir, name);
+    if (statSync(full).isDirectory()) return name === 'node_modules' ? [] : listFiles(full);
+    return /\.tsx?$/.test(name) ? [full] : [];
+  });
+}
 
 const saved = { ...process.env };
 const setEnv = (vercelEnv: string | undefined, baseUrl?: string) => {
@@ -32,7 +41,18 @@ describe('the site address', () => {
     expect(getSiteUrl()).toBe('https://example.org');
   });
 
-  it.each(['', '   ', 'not a url', 'http://localhost:3000', 'http://127.0.0.1:3000', 'ftp://example.org', 'javascript:alert(1)'])('ignores an unusable override: "%s"', (value) => {
+  it.each(['https://172.15.0.1', 'https://172.32.0.1', 'https://8.8.8.8', 'https://staging.dogyenta.com'])('accepts a public https address: %s', (value) => {
+    setEnv('production', value);
+    expect(getSiteUrl()).toBe(value);
+  });
+
+  it.each([
+    '', '   ', 'not a url', 'ftp://example.org', 'javascript:alert(1)',
+    'http://example.org', 'http://www.dogyenta.com',
+    'https://localhost:3000', 'http://localhost:3000', 'https://app.localhost', 'https://127.0.0.1:3000', 'https://0.0.0.0', 'https://[::1]:3000',
+    'https://10.1.2.3', 'https://172.16.0.1', 'https://172.31.255.255', 'https://192.168.1.10', 'https://169.254.1.1', 'https://100.64.0.1',
+    'https://[fd00::1]', 'https://[fe80::1]', 'https://intranet', 'https://printer.local', 'https://build.internal',
+  ])('ignores an unusable override: "%s"', (value) => {
     setEnv('production', value);
     expect(getSiteUrl()).toBe(DEFAULT_SITE_URL);
   });
@@ -134,8 +154,46 @@ describe('page titles, descriptions and canonical addresses', () => {
 
     expect(home).toContain("publicPageMetadata('home')");
     expect(home).not.toMatch(/https?:\/\/(www\.)?dogyenta\.com/);
-    expect(layout).toContain('metadataBase: new URL(getSiteUrl())');
-    expect(layout).toMatch(/isIndexable\(\) \? \{\} : \{ robots: \{ index: false, follow: false \} \}/);
+    expect(layout).toContain('export const metadata: Metadata = rootLayoutMetadata();');
+    expect(layout).not.toMatch(/https?:\/\/(www\.)?dogyenta\.com/);
+  });
+
+  it('the root layout marks nothing noindex in production', () => {
+    const metadata = rootLayoutMetadata();
+    expect(metadata.robots).toBeUndefined();
+    expect('robots' in metadata).toBe(false);
+    expect(String(metadata.metadataBase)).toBe('https://www.dogyenta.com/');
+    expect(metadata.title).toEqual({ default: 'DogYenta', template: '%s | DogYenta' });
+  });
+
+  it.each(NOT_PRODUCTION)('the root layout marks every page noindex on %s deployment', (_name, value) => {
+    setEnv(value);
+    expect(rootLayoutMetadata().robots).toEqual({ index: false, follow: false });
+  });
+
+  it.each([['production', 'production'], ...NOT_PRODUCTION])('the root layout sets no canonical address (%s)', (_name, value) => {
+    setEnv(value);
+    const metadata = rootLayoutMetadata();
+    expect(metadata.alternates).toBeUndefined();
+    expect(JSON.stringify(metadata)).not.toContain('canonical');
+  });
+
+  it('the pricing page reads ?action=upgrade, and nothing else, as the upgrade action', () => {
+    expect(readPricingAction('?action=upgrade')).toBe('upgrade');
+    expect(readPricingAction('?utm_source=x&action=upgrade')).toBe('upgrade');
+    for (const search of ['', '?action=', '?action=downgrade', '?action=Upgrade', '?act=upgrade', '?upgrade=1']) {
+      expect(readPricingAction(search), search).toBeNull();
+    }
+    const pricing = readFileSync(path.join(process.cwd(), 'app', 'pricing', 'page.tsx'), 'utf8');
+    expect(pricing).toContain('readPricingAction(window.location.search)');
+    expect(pricing).toContain("action === 'upgrade'");
+  });
+
+  it('the links that send people to the pricing page to upgrade use the same name and value', () => {
+    const sources = ['app', 'components', 'lib'].flatMap((dir) => listFiles(path.join(process.cwd(), dir)));
+    const links = sources.flatMap((file) => readFileSync(file, 'utf8').match(/\/pricing\?[^'"`\s)]*/g) ?? []);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links.filter((l) => l.includes('action'))) expect(readPricingAction(link.split('?')[1]), link).toBe('upgrade');
   });
 
   it('the pricing page no longer uses the hook that keeps it out of the server HTML', () => {
