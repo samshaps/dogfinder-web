@@ -120,14 +120,14 @@ describe('POST /api/match-dogs', () => {
     }
   });
 
-  it('starts the built reason with a capital letter when the AI step is skipped', async () => {
+  it('shows a built reason, starting with the dog\'s name, when the AI step is skipped', async () => {
     mocks.checkAiBudget.mockResolvedValue({ allowed: false, reason: 'visitor_limit' });
 
     const { body } = await run();
 
     const reasons = body.results.topMatches.map((m: any) => m.reasons.primary150);
-    expect(reasons).toContain('Adult age and medium size make this a great match for you.');
-    for (const reason of reasons) expect(reason.charAt(0)).toBe(reason.charAt(0).toUpperCase());
+    expect(reasons).toContain('Buddy matches your age, size, energy and temperament preferences.');
+    for (const reason of reasons) expect(reason).toMatch(/^(Buddy|Max|Luna|Rex) .*[^.]\.$/);
   });
 
   it('ranks the dogs exactly the same with and without the AI step', async () => {
