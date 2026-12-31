@@ -1,4 +1,5 @@
 import { getResendClient, EMAIL_CONFIG } from './config';
+import { LISTINGS_CREDIT_TEXT, LISTINGS_CREDIT_URL, organisationName } from '@/lib/listing-attribution';
 import {
   EmailTemplateData,
   EmailTemplateDataSchema,
@@ -636,7 +637,6 @@ function safeHttpUrl(value: unknown): string | null {
 
 // Defaults used when a listing has no shelter name: 'Unknown Shelter' comes from
 // lib/dogProviders.ts and /api/dogs, 'Local Shelter' from the email mapping.
-const PLACEHOLDER_SHELTER_NAMES = new Set(['unknown shelter', 'local shelter']);
 
 /**
  * The shelter's name, or null when it is missing or one of the placeholders.
@@ -644,9 +644,7 @@ const PLACEHOLDER_SHELTER_NAMES = new Set(['unknown shelter', 'local shelter']);
  * never shown 'Unknown Shelter' as if it were a real organisation.
  */
 function realShelterName(dog: EmailDogMatch): string | null {
-  const name = typeof dog.shelter?.name === 'string' ? dog.shelter.name.trim() : '';
-  if (!name || PLACEHOLDER_SHELTER_NAMES.has(name.toLowerCase())) return null;
-  return name;
+  return organisationName(dog.shelter?.name);
 }
 
 /**
@@ -690,6 +688,8 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
   const ctaLabel = hasListingUrl ? `View ${name}'s Profile →` : 'See your matches on DogYenta →';
   const shelterContact = hasListingUrl ? '' : describeShelterContact(dog);
   const shelterName = realShelterName(dog);
+  // The organisation's own website, linked from its name.
+  const shelterUrl = safeHttpUrl(dog.shelter?.url);
   
   return `
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" 
@@ -713,7 +713,7 @@ ${photo ? `    <tr>
         </div>
         ${shelterName ? `
         <div style="color:#9ca3af;font-size:12px;margin-bottom:12px;">
-          From: ${escapeHtml(shelterName)}${distance ? ' · ' + distance.trim() : ''}
+          From: ${shelterUrl ? `<a href="${escapeHtml(shelterUrl)}" style="color:#6b7280;text-decoration:underline;">${escapeHtml(shelterName)}</a>` : escapeHtml(shelterName)}${distance ? ' · ' + distance.trim() : ''}
         </div>` : ''}
         ${dog.reasons?.primary150 ? `
         <div style="background:#f3f4f6;border-radius:8px;padding:12px;margin:12px 0;color:#374151;font-size:14px;line-height:1.5;">
@@ -866,6 +866,9 @@ function generateEmailHTML(data: EmailTemplateData): string {
                                     Or <a href="${findUrl}" style="color:#90cdf4;text-decoration:underline;">manage your preferences</a> to customize your alerts
                                 </p>
                                 <p style="margin:12px 0 0 0;opacity:0.7;font-size:12px;line-height:1.6;">
+                                    <a href="${LISTINGS_CREDIT_URL}" style="color:#90cdf4;text-decoration:underline;">${LISTINGS_CREDIT_TEXT}</a>
+                                </p>
+                                <p style="margin:12px 0 0 0;opacity:0.7;font-size:12px;line-height:1.6;">
                                     You received this email because you opted in at dogyenta.com.
                                 </p>
                                 <p style="margin:8px 0 0 0;opacity:0.7;font-size:12px;line-height:1.6;">
@@ -913,7 +916,8 @@ function generateEmailText(data: EmailTemplateData): string {
     if (dist) text += `   ${dist.trim()}\n`;
     const shelterName = realShelterName(dog);
     if (shelterName) {
-      text += `   From: ${shelterName}${dist ? ' · ' + dist.trim() : ''}\n`;
+      const shelterUrl = safeHttpUrl(dog.shelter?.url);
+      text += `   From: ${shelterName}${shelterUrl ? ` (${shelterUrl})` : ''}${dist ? ' · ' + dist.trim() : ''}\n`;
     }
     if (dog.reasons?.primary150) {
       text += `   Why: ${dog.reasons.primary150}\n`;
@@ -929,6 +933,7 @@ function generateEmailText(data: EmailTemplateData): string {
   text += `Manage preferences: ${findUrl}\n\n`;
   text += `Happy dog hunting! 🐕\n`;
   text += `The DogYenta Team\n`;
+  text += `\n${LISTINGS_CREDIT_TEXT}: ${LISTINGS_CREDIT_URL}\n`;
   text += `\nYou received this email because you opted in at dogyenta.com.\n`;
   text += `${companyName}\n${physicalAddress}\n`;
   text += `Privacy: ${privacyUrl}\n`;

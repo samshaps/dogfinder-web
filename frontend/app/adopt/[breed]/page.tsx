@@ -84,7 +84,6 @@ export default async function BreedPage({ params }: { params: Promise<Params> })
             name: `${breed.plural} for adoption`,
             description: breed.summary,
             path,
-            dogs: listings.dogs,
           }),
           faqJsonLd(faqs),
         ]}

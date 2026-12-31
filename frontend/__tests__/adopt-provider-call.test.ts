@@ -14,9 +14,9 @@ const animal = (id: string, url: string) => ({
   id,
   type: 'animals',
   attributes: { name: `Dog ${id}`, breedPrimary: 'Beagle', url },
-  relationships: {},
+  relationships: { orgs: { data: [{ type: 'orgs', id: 'org-1' }] } },
 });
-const envelope = (animals: unknown[]) => ({ data: animals, included: [], meta: { pagination: { total: animals.length, count: animals.length, current_page: 1 } } });
+const envelope = (animals: unknown[]) => ({ data: animals, included: [{ type: 'orgs', id: 'org-1', attributes: { name: 'Happy Tails Rescue' } }], meta: { pagination: { total: animals.length, count: animals.length, current_page: 1 } } });
 const reply = (body: unknown, status = 200) =>
   ({ ok: status < 400, status, statusText: 'x', json: async () => body, text: async () => JSON.stringify(body), headers: new Headers() }) as unknown as Response;
 

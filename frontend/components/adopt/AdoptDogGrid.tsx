@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { AdoptListings } from '@/lib/seo/listings';
 import AdoptDogCard from './AdoptDogCard';
+import ListingsCredit from '@/components/ListingsCredit';
 
 export default function AdoptDogGrid({
   listings,
@@ -68,7 +69,7 @@ export default function AdoptDogGrid({
           </li>
         ))}
       </ul>
-      <p className="caption mt-3">Listings are provided by RescueGroups.org.</p>
+      <ListingsCredit />
     </>
   );
 }

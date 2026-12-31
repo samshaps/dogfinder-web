@@ -177,6 +177,65 @@ describe('/api/cron/email-alerts route', () => {
     expect(EmailTemplateDataSchema.safeParse(sendDogMatchAlertMock.mock.calls[0][0]).success).toBe(true);
   });
 
+  describe('every dog in an email names its organisation', () => {
+    const searchReturns = (items: unknown[]) =>
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ items, total: items.length }) }));
+    const found = (id: number, shelter: unknown) => ({ id, name: `Dog ${id}`, breeds: ['Beagle'], photos: [], url: `https://listing.example.org/${id}`, shelter });
+    afterEach(() => {
+      delete process.env.RESCUEGROUPS_BLOCKED_ORG_IDS;
+    });
+
+    it('sends the organisation\'s name and website with each dog', async () => {
+      searchReturns([found(1, { id: 'org-1', name: 'Happy Tails Rescue', url: 'https://happytails.example.org/' })]);
+      sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
+
+      await GET(cronRequest());
+
+      const sent = sendDogMatchAlertMock.mock.calls[0][0];
+      expect(sent.matches[0].shelter).toMatchObject({ name: 'Happy Tails Rescue', url: 'https://happytails.example.org/' });
+      expect(EmailTemplateDataSchema.safeParse(sent).success).toBe(true);
+    });
+
+    it('leaves out a dog with no organisation name, a stand-in name, or a blocked organisation', async () => {
+      process.env.RESCUEGROUPS_BLOCKED_ORG_IDS = 'org-9';
+      searchReturns([
+        found(1, { id: 'org-1', name: 'Happy Tails Rescue' }),
+        found(2, { id: 'org-2', name: '' }),
+        found(3, { id: 'org-3', name: 'Unknown Shelter' }),
+        found(4, undefined),
+        found(5, { id: 'org-9', name: 'Second Chance Dogs' }),
+        found(6, { id: 'org-6', name: 'Paws & Co', url: 'javascript:alert(1)' }),
+      ]);
+      sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
+
+      await GET(cronRequest());
+
+      const sent = sendDogMatchAlertMock.mock.calls[0][0];
+      expect(sent.matches.map((m: { id: string }) => m.id)).toEqual(['1', '6']);
+      expect(sent.matches[1].shelter.url).toBeUndefined();
+      expect(JSON.stringify(sent)).not.toMatch(/Second Chance|Unknown Shelter|Local Shelter/);
+      expect(EmailTemplateDataSchema.safeParse(sent).success).toBe(true);
+      // The dropped dogs are not recorded as sent either.
+      expect(JSON.stringify(alertSettingsUpdate.mock.calls)).not.toMatch(/[^0-9][2345][^0-9]/);
+      const line = logged.find((l) => l.includes('listings dropped before sending'));
+      expect(line).toContain('{"noOrganisationName":3,"blockedOrganisation":1}');
+      expect(logged.join('\n')).not.toContain('Second Chance');
+    });
+
+    it('sends nothing, and reports no new matches, when every new dog is left out', async () => {
+      process.env.RESCUEGROUPS_BLOCKED_ORG_IDS = 'org-9';
+      searchReturns([found(2, { name: '' }), found(5, { id: 'org-9', name: 'Second Chance Dogs' })]);
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(sendDogMatchAlertMock).not.toHaveBeenCalled();
+      expect(alertSettingsUpdate).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ processed: 1, sent: 0, errors: 0 });
+    });
+  });
+
   it('returns 500 when an alert fails to send', async () => {
     sendDogMatchAlertMock.mockResolvedValue({ success: false, error: 'Validation failed: matches.1.url: Invalid url' });
 

@@ -72,7 +72,6 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
             name: `Dogs for adoption in ${cityLabel(city)}`,
             description: `Adoptable dogs from shelters and rescues near ${city.city}, ${city.stateName}.`,
             path,
-            dogs: listings.dogs,
           }),
           faqJsonLd(faqs),
         ]}

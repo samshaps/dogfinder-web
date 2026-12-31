@@ -221,42 +221,21 @@ describe('email alert cron regressions', () => {
   });
 
   describe('dead-link card wording', () => {
-    it.each(['Unknown Shelter', 'Local Shelter', undefined])(
-      'does not tell the reader to search for the placeholder name %s',
+    it.each(['Unknown Shelter', 'Local Shelter', '  unknown shelter ', 'Local rescue', '', undefined])(
+      'refuses to send an email that holds a dog with no organisation name (%s)',
       async (placeholderName) => {
-        const match = toEmailDogMatch(apiDog({ name: 'Rex', url: null, shelter: { name: placeholderName } }));
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const named = toEmailDogMatch(apiDog());
+        const nameless = toEmailDogMatch(apiDog({ id: 2, name: 'Rex', shelter: { name: placeholderName, phone: '555-0100' } }));
+        expect(nameless.shelter.name).toBe('');
 
-        await sendDogMatchAlert(templateData([match]));
+        const result = await sendDogMatchAlert(templateData([named, nameless]));
 
-        const sent = resendSendMock.mock.calls[0][0];
-        for (const content of [sent.html, sent.text]) {
-          expect(content).not.toContain('Search for Unknown Shelter');
-          expect(content).not.toContain('Search for Local Shelter');
-          expect(content).not.toContain('Contact Unknown Shelter');
-          expect(content).not.toContain('Listing link unavailable');
-        }
+        expect(result.success).toBe(false);
+        expect(resendSendMock).not.toHaveBeenCalled();
+        errorSpy.mockRestore();
       }
     );
-
-    it.each([
-      ['Unknown Shelter', 'https://happytails.example.org/dogs/rex'],
-      ['Unknown Shelter', null],
-      ['Local Shelter', 'https://happytails.example.org/dogs/rex'],
-      ['  unknown shelter ', null],
-      [undefined, 'https://happytails.example.org/dogs/rex'],
-      [undefined, null],
-    ])('prints no placeholder shelter name anywhere in the email (name %s, link %s)', async (placeholderName, url) => {
-      const match = toEmailDogMatch(apiDog({ name: 'Rex', url, shelter: { name: placeholderName, phone: '555-0100' } }));
-
-      await sendDogMatchAlert(templateData([match]));
-
-      const sent = resendSendMock.mock.calls[0][0];
-      for (const content of [sent.html, sent.text]) {
-        expect(content.toLowerCase()).not.toContain('unknown shelter');
-        expect(content.toLowerCase()).not.toContain('local shelter');
-        expect(content).not.toContain('From:');
-      }
-    });
 
     it('still shows a real shelter name on the From line', async () => {
       const match = toEmailDogMatch(apiDog({ shelter: { name: 'Happy Tails Rescue' } }));
@@ -268,12 +247,39 @@ describe('email alert cron regressions', () => {
       expect(sent.text).toContain('From: Happy Tails Rescue');
     });
 
-    it('refers to "the shelter" when there is contact info but only a placeholder name', async () => {
-      const match = toEmailDogMatch(apiDog({ url: null, shelter: { name: 'Unknown Shelter', phone: '555-0100' } }));
+    it('links the organisation\'s name to its own website, in the HTML and in the text', async () => {
+      const match = toEmailDogMatch(apiDog({ shelter: { name: 'Happy Tails & Friends', url: 'https://happytails.example.org/?a=1&b=2' } }));
+      expect(match.shelter.url).toBe('https://happytails.example.org/?a=1&b=2');
 
       await sendDogMatchAlert(templateData([match]));
 
-      expect(resendSendMock.mock.calls[0][0].text).toContain('Listing link unavailable. Contact the shelter directly: 555-0100');
+      const sent = resendSendMock.mock.calls[0][0];
+      expect(sent.html).toMatch(/From: <a href="https:\/\/happytails\.example\.org\/\?a=1&amp;b=2"[^>]*>Happy Tails &amp; Friends<\/a>/);
+      expect(sent.text).toContain('From: Happy Tails & Friends (https://happytails.example.org/?a=1&b=2)');
+    });
+
+    it.each([undefined, '', 'happytails.example.org', 'javascript:alert(1)', 'data:text/html,x'])(
+      'prints the name without a link when the website is %s',
+      async (url) => {
+        const match = toEmailDogMatch(apiDog({ shelter: { name: 'Happy Tails Rescue', url } }));
+        expect(match.shelter.url).toBeUndefined();
+
+        await sendDogMatchAlert(templateData([match]));
+
+        const sent = resendSendMock.mock.calls[0][0];
+        expect(sent.html).toContain('From: Happy Tails Rescue');
+        expect(sent.html).not.toMatch(/javascript:|data:text/);
+        expect(sent.text).toMatch(/From: Happy Tails Rescue( ·|\n)/);
+      }
+    );
+
+    it('credits the listings as "Powered by RescueGroups.org", linked, in the footer of both versions', async () => {
+      await sendDogMatchAlert(templateData([toEmailDogMatch(apiDog())]));
+
+      const sent = resendSendMock.mock.calls[0][0];
+      expect(sent.html).toMatch(/<a href="https:\/\/rescuegroups\.org\/"[^>]*>Powered by RescueGroups\.org<\/a>/);
+      expect(sent.text).toContain('Powered by RescueGroups.org: https://rescuegroups.org/');
+      expect(sent.html.indexOf('Powered by RescueGroups.org')).toBeGreaterThan(sent.html.indexOf('Unsubscribe here'));
     });
 
     it('names a real shelter that has no contact details', async () => {

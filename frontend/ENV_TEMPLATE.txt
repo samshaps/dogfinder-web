@@ -118,6 +118,11 @@ DOG_PROVIDER=rescuegroups
 RESCUEGROUPS_API_KEY=your-rescuegroups-api-key
 # Optional override, defaults to https://api.rescuegroups.org/v5
 RESCUEGROUPS_BASE_URL=https://api.rescuegroups.org/v5
+# Organisations whose dogs must not be shown anywhere (pages, search, AI steps, emails).
+# Comma-separated RescueGroups organisation ids, for example: 1234,5678
+# Used when RescueGroups or an organisation asks to be removed: add the id here in
+# Vercel (Production and Preview) and redeploy. Leave empty when there are none.
+RESCUEGROUPS_BLOCKED_ORG_IDS=
 
 # Deprecated: Petfinder (legacy v1 integration - kept for possible future reactivation)
 PETFINDER_API_KEY=

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase-auth';
 import { sendDogMatchAlert, type AlertSendReuse } from '@/lib/email/service';
-import { toEmailDogMatch } from '@/lib/email/alert-matches';
+import { listableForEmail, toEmailDogMatch } from '@/lib/email/alert-matches';
 import { toEmailSearch } from '@/lib/email/results-link';
 import { dropExcludedBreeds, toExcludedBreeds } from '@/lib/email/excluded-breeds';
 import { summarizeCronRun } from '@/lib/email/cron-summary';
@@ -426,8 +426,11 @@ async function handleCronJob(request: NextRequest) {
         });
         
         // De-dupe by source ID (dog.id)
-        const uniqueDogs = Array.from(
-          new Map(newOrUpdatedDogs.map((dog: any) => [dog.id, dog])).values()
+        // Last check before sending: every dog names its organisation, and none is from
+        // one that asked to be removed. Done before counting, so a user whose only new
+        // dogs are dropped gets no email rather than an empty one.
+        const uniqueDogs = listableForEmail(
+          Array.from(new Map(newOrUpdatedDogs.map((dog: any) => [dog.id, dog])).values()),
         );
         
         const matchesFoundTotal = uniqueDogs.length;

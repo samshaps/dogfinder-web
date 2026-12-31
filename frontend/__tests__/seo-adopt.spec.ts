@@ -246,7 +246,9 @@ describe('wording rules', () => {
 
   it('names the source of the listings', () => {
     expect(cityFaqs(getCityBySlug('austin-tx')!)[1].answer).toContain('RescueGroups.org');
-    expect(readFileSync(path.join(process.cwd(), 'components/adopt/AdoptDogGrid.tsx'), 'utf8')).toContain('RescueGroups.org');
+    const grid = readFileSync(path.join(process.cwd(), 'components/adopt/AdoptDogGrid.tsx'), 'utf8');
+    expect(grid).toContain('<ListingsCredit />');
+    expect(grid).not.toContain('provided by');
   });
 
   it('tells the reader the notes are tendencies and to ask the shelter', () => {
@@ -288,9 +290,8 @@ describe('structured data', () => {
     const crumbs = breadcrumbJsonLd([{ name: 'Home', path: '/' }, { name: 'Adopt', path: '/adopt' }]);
     expect(crumbs.itemListElement[1].item).toBe('https://www.dogyenta.com/adopt');
 
-    const collection = collectionPageJsonLd({ name: 'x', description: 'y', path: '/adopt/beagle', dogs: [dog()] as never });
+    const collection = collectionPageJsonLd({ name: 'x', description: 'y', path: '/adopt/beagle' });
     expect(collection.url).toBe('https://www.dogyenta.com/adopt/beagle');
-    expect(collection.mainEntity.numberOfItems).toBe(1);
 
     expect(faqJsonLd([{ question: 'Q', answer: 'A' }]).mainEntity[0].acceptedAnswer.text).toBe('A');
   });
@@ -364,7 +365,8 @@ describe('fetching listings', () => {
     expect(ADOPT_LISTINGS_REVALIDATE_SECONDS).toBe(86400);
     expect(cacheSpy.setups).toHaveLength(1);
     expect(cacheSpy.setups[0].options).toMatchObject({ revalidate: 86400 });
-    expect(cacheSpy.setups[0].keys).toEqual([expect.stringMatching(/^adopt-listings/)]);
+    // The second part of the key is the blocklist, empty here.
+    expect(cacheSpy.setups[0].keys).toEqual([expect.stringMatching(/^adopt-listings/), '']);
   });
 
   it('does not store a failure, or an answer that is not a list', async () => {
@@ -435,6 +437,42 @@ describe('fetching listings', () => {
     expect(BREEDS.filter((b) => b.searchExact).map((b) => b.slug)).toEqual(['collie']);
   });
 
+  it('shows no dog without an organisation name, even if the provider code let one through', async () => {
+    searchDogs.mockResolvedValue({
+      items: [dog({ id: 'a' }), dog({ id: 'b', shelter: { name: '' } }), dog({ id: 'c', shelter: { name: 'Unknown Shelter' } }), dog({ id: 'd', shelter: undefined })],
+      total: 4,
+    });
+    const result = await getAdoptListings(getBreedBySlug('beagle')!, undefined);
+    expect(result.dogs.map((d) => d.id)).toEqual(['a']);
+  });
+
+  it('checks the blocklist again when a stored answer is read, so a stored dog of a blocked organisation is not shown', async () => {
+    searchDogs.mockResolvedValue({
+      items: [dog({ id: 'a', shelter: { id: 'org-1', name: 'Happy Tails' } }), dog({ id: 'b', shelter: { id: 'org-2', name: 'Second Chance' } })],
+      total: 2,
+    });
+    expect((await getAdoptListings(getBreedBySlug('beagle')!, undefined)).dogs.map((d) => d.id)).toEqual(['a', 'b']);
+
+    process.env.RESCUEGROUPS_BLOCKED_ORG_IDS = 'org-2';
+    const after = await getAdoptListings(getBreedBySlug('beagle')!, undefined);
+    expect(searchDogs).toHaveBeenCalledTimes(1); // the stored answer was used
+    expect(after.dogs.map((d) => d.id)).toEqual(['a']);
+  });
+
+  it('keys the store on the blocklist, so a deployment with a changed list starts from fresh answers', () => {
+    const loader = readFileSync(path.join(process.cwd(), 'lib/seo/listings.ts'), 'utf8');
+    expect(loader).toContain("['adopt-listings-v4', blockedOrgIdsKey()]");
+  });
+
+  it('passes the organisation\'s website through only when it is an http(s) address', async () => {
+    searchDogs.mockResolvedValue({
+      items: [dog({ id: 'a', shelter: { name: 'A', url: 'https://a.example.org/' } }), dog({ id: 'b', shelter: { name: 'B', url: 'javascript:alert(1)' } }), dog({ id: 'c', shelter: { name: 'C', url: 'a.example.org' } })],
+      total: 3,
+    });
+    const result = await getAdoptListings(getBreedBySlug('beagle')!, undefined);
+    expect(result.dogs.map((d) => d.shelter.url)).toEqual(['https://a.example.org/', undefined, undefined]);
+  });
+
   it('reports a provider failure as not ok, and logs no more than the error\'s name', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     searchDogs.mockRejectedValue(new Error('upstream said: key abc123 rejected'));
@@ -478,14 +516,13 @@ describe('addresses that come from listings', () => {
     }
   });
 
-  it('puts no other address in structured data, even if handed one', () => {
-    for (const value of BAD) {
-      const json = JSON.stringify(collectionPageJsonLd({ name: 'n', description: 'd', path: '/adopt/beagle', dogs: [dog({ url: value, photos: [value] }) as never] }));
-      expect(json).not.toContain('"image"');
-      expect(json).not.toMatch(/"url":"(?!https:\/\/www\.dogyenta\.com)/);
+  it('carries no dog in structured data: no name, photo or link of a listing', () => {
+    const collection = collectionPageJsonLd({ name: 'n', description: 'd', path: '/adopt/beagle', ...({ dogs: [dog()] } as object) });
+    expect(Object.keys(collection).sort()).toEqual(['@context', '@type', 'description', 'isPartOf', 'name', 'url']);
+    expect(JSON.stringify(collection)).not.toMatch(/Rex|example\.com|ItemList|mainEntity/);
+    for (const file of ['app/adopt/[breed]/page.tsx', 'app/adopt/near/[city]/page.tsx', 'app/adopt/[breed]/[city]/page.tsx']) {
+      expect(readFileSync(path.join(process.cwd(), file), 'utf8'), file).not.toContain('dogs: listings.dogs');
     }
-    const good = collectionPageJsonLd({ name: 'n', description: 'd', path: '/adopt/beagle', dogs: [dog() as never] });
-    expect(good.mainEntity.itemListElement[0].item).toMatchObject({ image: 'https://example.com/rex.jpg', url: 'https://example.com/rex' });
   });
 
   it('the card checks the link and the photo itself', () => {

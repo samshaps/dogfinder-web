@@ -1,4 +1,6 @@
 import { sanitizeDescription } from './utils/description-sanitizer';
+import { keepListable, organisationName, whyNotListable } from '@/lib/listing-attribution';
+import { httpUrl } from '@/lib/seo/safe-url';
 import { normalizeDogGender } from './utils/pronouns';
 import { validateUrl } from './utils/validate-url';
 import type { Dog } from './api';
@@ -274,7 +276,8 @@ function mapRescueGroupsAnimalToDog(
       return '';
     })(),
     shelter: (() => {
-      let name = 'Unknown Shelter';
+      // Empty when the provider gives no organisation name: such a listing is dropped, not shown under a stand-in name.
+      let name = '';
       // Use orgs relationship (plural, array)
       let orgId: string | undefined;
       if (rel.orgs?.data && Array.isArray(rel.orgs.data) && rel.orgs.data.length > 0 && rel.orgs.data[0]?.id) {
@@ -287,15 +290,18 @@ function mapRescueGroupsAnimalToDog(
       
       let email = '';
       let phone = '';
+      let url: string | undefined;
       if (orgId && indexes?.orgsById) {
         const org = indexes.orgsById.get(orgId);
         if (org) {
-          name = org.name || name;
+          name = organisationName(org.name) || name;
           email = org.email || '';
           phone = org.phone || '';
+          // The organisation's own website, for the link on its name.
+          url = httpUrl(org.url) ?? undefined;
         }
       }
-      return { name, email, phone };
+      return { ...(orgId ? { id: orgId } : {}), name, ...(url ? { url } : {}), email, phone };
     })(),
     description: sanitizedDescription || undefined,
   };
@@ -572,9 +578,14 @@ export class RescueGroupsDogProvider implements DogProvider {
         : null,
     });
 
-    const mapped = animals.map((animal) =>
-      mapRescueGroupsAnimalToDog(animal, { picturesById, orgsById, breedsById })
+    // Listings with no organisation name, or from an organisation that asked to be
+    // removed, stop here: they reach no page, no search result, no AI step and no email.
+    const { kept: mapped, noOrganisationName, blockedOrganisation } = keepListable(
+      animals.map((animal) => mapRescueGroupsAnimalToDog(animal, { picturesById, orgsById, breedsById })),
     );
+    if (noOrganisationName > 0 || blockedOrganisation > 0) {
+      console.warn('[RescueGroups] listings dropped', { noOrganisationName, blockedOrganisation });
+    }
 
     // Validate adoption URLs in parallel (AC 1,2,5,6,7).
     // Only RescueGroups has the broken-link problem — Petfinder is not validated.
@@ -584,7 +595,7 @@ export class RescueGroupsDogProvider implements DogProvider {
         const valid = await validateUrl(dog.url);
         if (valid) return dog;
         const shelterName =
-          dog.shelter?.name && dog.shelter.name !== 'Unknown Shelter'
+          organisationName(dog.shelter?.name)
             ? dog.shelter.name
             : null;
         const urlFallbackNote = shelterName
@@ -673,7 +684,13 @@ export class RescueGroupsDogProvider implements DogProvider {
       }
     }
 
-    return mapRescueGroupsAnimalToDog(animal, { picturesById, orgsById, breedsById });
+    const dog = mapRescueGroupsAnimalToDog(animal, { picturesById, orgsById, breedsById });
+    const reason = whyNotListable(dog);
+    if (reason) {
+      console.warn('[RescueGroups] listing not shown', { reason });
+      return null;
+    }
+    return dog;
   }
 }
 

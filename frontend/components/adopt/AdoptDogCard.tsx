@@ -2,6 +2,7 @@ import Image from 'next/image';
 import { ExternalLink, MapPin } from 'lucide-react';
 import type { Dog } from '@/lib/api';
 import { httpUrl } from '@/lib/seo/safe-url';
+import { organisationName } from '@/lib/listing-attribution';
 
 function titleCase(value: string): string {
   if (!value) return '';
@@ -15,10 +16,15 @@ export default function AdoptDogCard({ dog }: { dog: Dog }) {
   // Only full http(s) addresses are used for the photo and the link.
   const photo = httpUrl(dog.photos?.[0]);
   const link = httpUrl(dog.url);
+  // A dog is never shown without the organisation it belongs to.
+  const orgName = organisationName(dog.shelter?.name);
+  const orgUrl = httpUrl(dog.shelter?.url);
   const facts = [titleCase(dog.age), titleCase(dog.size), dog.gender !== 'Unknown' ? dog.gender : '']
     .filter(Boolean)
     .join(' · ');
   const place = [dog.city, dog.state].filter(Boolean).join(', ');
+
+  if (!orgName) return null;
 
   return (
     <article className="card overflow-hidden flex flex-col">
@@ -42,15 +48,20 @@ export default function AdoptDogCard({ dog }: { dog: Dog }) {
         <h3 className="text-lg font-semibold text-slate-900">{dog.name}</h3>
         <p className="text-sm text-slate-600">{dog.breeds.join(' / ')}</p>
         {facts && <p className="caption">{facts}</p>}
-        {(place || (dog.shelter?.name && dog.shelter.name !== 'Unknown Shelter')) && (
-          <p className="caption flex items-start gap-1">
-            <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-            <span>
-              {dog.shelter?.name && dog.shelter.name !== 'Unknown Shelter' ? dog.shelter.name : 'Local rescue'}
-              {place ? ` · ${place}` : ''}
-            </span>
-          </p>
-        )}
+        {/* The organisation the dog belongs to, linked to its own website when there is one. */}
+        <p className="caption flex items-start gap-1">
+          <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+          <span>
+            {orgUrl ? (
+              <a href={orgUrl} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2">
+                {orgName}
+              </a>
+            ) : (
+              orgName
+            )}
+            {place ? ` · ${place}` : ''}
+          </span>
+        </p>
         <div className="mt-auto pt-2">
           {link ? (
             <a

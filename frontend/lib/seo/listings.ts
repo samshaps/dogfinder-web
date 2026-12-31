@@ -5,6 +5,7 @@ import type { Dog } from '@/lib/api';
 import { dogMatchesBreed, type BreedEntry } from './breeds';
 import type { CityEntry } from './cities';
 import { httpUrl } from './safe-url';
+import { blockedOrgIdsKey, keepListable } from '@/lib/listing-attribution';
 import {
   ADOPT_BREED_FETCH_LIMIT,
   ADOPT_LISTINGS_REVALIDATE_SECONDS,
@@ -26,6 +27,9 @@ import {
  *
  * A breed page asks for more dogs than it shows (ADOPT_BREED_FETCH_LIMIT), still in
  * one call, because it then drops dogs whose labels do not match the breed.
+ *
+ * A listing with no organisation name, or from an organisation on the blocklist
+ * (RESCUEGROUPS_BLOCKED_ORG_IDS), is dropped by the provider code and again here.
  *
  * No page shows a total from the provider. Its count could not be relied on (a city
  * page on staging showed "24 of 25"), and on a breed page it would count dogs the
@@ -79,7 +83,8 @@ async function loadListingsUncached(args: LoaderArgs): Promise<Dog[]> {
 
 const loadListingsCached = unstable_cache(
   async (args: LoaderArgs) => loadListingsUncached(args),
-  ['adopt-listings-v3'],
+  // The blocklist is part of the key: changing it and redeploying sets every stored answer aside.
+  ['adopt-listings-v4', blockedOrgIdsKey()],
   { revalidate: ADOPT_LISTINGS_REVALIDATE_SECONDS, tags: ['adopt-listings'] },
 );
 
@@ -88,6 +93,7 @@ function withSafeAddresses(dog: Dog): Dog {
   return {
     ...dog,
     url: httpUrl(dog.url) ?? '',
+    shelter: { ...dog.shelter, url: httpUrl(dog.shelter?.url) ?? undefined },
     photos: (Array.isArray(dog.photos) ? dog.photos : []).map(httpUrl).filter((p): p is string => p !== null),
   };
 }
@@ -106,7 +112,9 @@ export const getAdoptListings = cache(
     };
     try {
       const dogs = await loadListingsCached(args);
-      const safe = dogs.map(withSafeAddresses);
+      // Checked again on the way out of the store, so an answer stored before an
+      // organisation was blocked cannot put its dogs on a page.
+      const safe = keepListable(dogs).kept.map(withSafeAddresses);
       if (!breed) {
         return {
           ok: true,
