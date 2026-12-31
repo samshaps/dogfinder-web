@@ -247,7 +247,8 @@ export async function fetchAIReasoningForDogs(
           // No size on record stays empty: a guessed size would be matched against the
           // subscriber's size preference and described to them as fact.
           size: String(dog.size || '').toLowerCase(),
-          energy: String(dog.energy || 'medium').toLowerCase(),
+          // Same for energy: none on record means none is stated.
+          energy: String(dog.energy || '').toLowerCase(),
           temperament: Array.isArray(dog.tags) ? dog.tags : [],
           location: { distanceMi: dog.location?.distanceMi },
           gender: dog.gender,

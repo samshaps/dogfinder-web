@@ -169,6 +169,27 @@ describe('alert email: the "Why ... fits" box', () => {
     for (const size of ['small', 'medium', 'large', 'xl']) expect(dogFacts()).not.toContain(size);
   });
 
+  it('does not give a dog an energy level it does not have on record', async () => {
+    storedPreferences = { energy_level: 'medium', age_preferences: ['adult'] };
+    dogs = [dog(1, 'Biscuit')];
+    aiAnswers();
+
+    await run();
+
+    expect(ai.runTextResponse).toHaveBeenCalledTimes(1);
+    expect(dogFacts().filter((fact) => fact.endsWith(' energy'))).toEqual([]);
+  });
+
+  it('still passes on an energy level that is on record', async () => {
+    storedPreferences = { energy_level: 'medium', age_preferences: ['adult'] };
+    dogs = [dog(1, 'Biscuit', { energy: 'High' })];
+    aiAnswers();
+
+    await run();
+
+    expect(dogFacts()).toContain('high energy');
+  });
+
   it('still passes on a size that is on record', async () => {
     storedPreferences = { size_preferences: ['medium'], age_preferences: ['adult'] };
     dogs = [dog(1, 'Biscuit', { size: 'Large' })];
