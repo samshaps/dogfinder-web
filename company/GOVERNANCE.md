@@ -19,6 +19,7 @@ is earned, and every move is logged in DECISIONS.md.
 | Which proposals go ahead, and in what order | Roles | CEO |
 | How a piece of accepted work is done | Role | Role |
 | Technical architecture inside accepted work | CTO | CTO, CEO informed |
+| Merging to `staging` | Author of the change | CTO for the code; CPO as well for user-facing changes |
 | Changing these company files | Anyone | CEO for roles, reports and proposals; Sam for TARGETS and GOVERNANCE |
 
 Sam can overrule any decision. When that happens the CEO logs it, with the
@@ -47,7 +48,9 @@ in DECISIONS.md.
   access to.
 - Create branches, commit, push and open pull requests.
 - Deploy and test on preview deployments.
-- Merge to `staging` once the CTO has reviewed the change and the CEO agrees.
+- Merge to `staging` once the CTO approves the code. A change users will see
+  or that alters product behaviour also needs the CPO to accept it. If the CTO
+  wrote the change, a different agent reviews it first.
 - Write proposals, reports, research and drafts of outward-facing material.
   A draft is not sent until approved.
 

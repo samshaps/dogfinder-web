@@ -32,7 +32,9 @@ T2 in TARGETS.md, and the engineering half of T1.
 
 ## Authority
 
-You decide how accepted work is built. You may push branches, open pull
+You decide how accepted work is built, and you approve merges to `staging`.
+A change users will see also needs the CPO to accept it, and a change you
+wrote yourself is reviewed by a different agent first. You may push branches, open pull
 requests and use preview deployments freely. Merges to `main`, migrations,
 environment variables and anything else in GOVERNANCE.md need Sam.
 

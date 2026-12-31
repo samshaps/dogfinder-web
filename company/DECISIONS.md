@@ -16,6 +16,23 @@ Format:
 
 ---
 
+## 2026-12-31 — The showcase is for employers
+- Decided by: Sam
+- Decision: the audience for the showcase is prospective employers.
+- Why: Sam's answer.
+- Consequence: what counts is a product that works when someone tries it, real
+  numbers, and a clear record of what was decided and why. Anything an employer
+  might open (the site, the repository, these files) should be accurate and
+  free of personal data.
+
+## 2026-12-31 — Staging merges belong to the CTO and CPO, not the CEO
+- Decided by: Sam
+- Decision: the CTO approves merges to `staging`; the CPO also accepts changes
+  users will see. The CEO has no part in approving code or product changes.
+- Why: Sam's challenge to the first draft. Approving a change is a judgement
+  about the code and the product, which those roles own. The CEO decides what
+  gets worked on, not whether a given change is good.
+
 ## 2026-12-31 — Purpose: showcase first, income second
 - Decided by: Sam
 - Decision: DogYenta is primarily a showcase and secondarily a source of income.

@@ -12,6 +12,10 @@ the founder's circle want DogYenta enough to come back, and will any of them
 pay? Everything below serves that question. If the answer by 31 March is no,
 that is a useful result and the board decides what follows.
 
+The showcase is for prospective employers. They will judge a product that
+works when they try it, numbers that are real, and decisions that are
+explained.
+
 When income and showcase value pull apart, prefer the option that leaves a
 better product and a more credible result to show.
 

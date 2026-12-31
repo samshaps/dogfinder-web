@@ -52,13 +52,14 @@ Answers go in DECISIONS.md, then the question is removed from this list.
    sets how much can wait for your approval.
 2. **Setting up access.** You have said any agent may have full access. Umami,
    Supabase, Stripe and Resend still need connecting before T1 can start.
-3. **The approval lines in GOVERNANCE.md.** In particular whether the CEO may
-   approve merges to `staging`, and whether anything should be pre-approved.
+3. **Pre-approvals.** Whether anything on the approval list in GOVERNANCE.md
+   should be pre-approved.
 4. **The four provisional numbers in TARGETS.md.** Keep, change, or hold until
    the baseline exists.
 5. **The pricing model question** (STATE.md, question 2). Decide now, or let the
    CEO bring a recommendation by 15 February.
 6. **Loose ends.** Is there any reason the SEO branch from November and PR #6
    were left unmerged?
-7. **Who the showcase is for.** Employers, clients, investors or a public
-   audience. It decides what a result worth showing looks like.
+7. **This repository is public.** Employers can read `company/`, including the
+   frank assessment in STATE.md and every report agents write. Keep it here as
+   part of the showcase, or move it to a private repository.
