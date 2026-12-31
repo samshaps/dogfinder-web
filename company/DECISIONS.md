@@ -16,6 +16,15 @@ Format:
 
 ---
 
+## 2026-12-31 — First forecasts are in; the plan does not reach T3 or T4
+- Decided by: nothing decided; put to the board
+- Finding: the three department forecasts combine to about 525 non-direct
+  visits, 120 completed searches, 3 to 4 accounts and no paying strangers in
+  the quarter at the expected case. Nothing is measured. See
+  `forecasts/2027-Q1-total.md`.
+- Options put to Sam: change the plan toward reach and account creation,
+  reset the provisional targets, or buy reach with a capped experiment.
+
 ## 2026-12-31 — Departments forecast their contribution and are held to it
 - Decided by: Sam
 - Decision: each department forecasts what it will contribute to the top-line
