@@ -7,7 +7,7 @@ Everything here is from reading the code on the PR branches and the Vercel proje
 ## Before merging anything to staging
 
 1. The independent review of #14 is back and its findings are closed.
-   This runbook describes #14 at commit b0cba73, which includes the fixes for the third review.
+   This runbook describes #14 at commit b9f781a, which includes the fixes for the third review.
 2. Someone has accepted the user-visible changes (no CPO exists yet; Sam decides who). The user-visible changes are:
    - dead-link dog cards in alert emails show shelter contact details and a different button (#8);
    - the "From:" line is omitted when a shelter has no real name (#8);
@@ -77,7 +77,6 @@ There is also a run with **no summary line at all**: when no `alert_settings` ro
 | :-- | :-- | :-- |
 | `error` | The plan could not be read, the search failed, or the send failed and the saved state was put back | The dogs are still new; the next run tries again. Read the lines above the summary for the cause. |
 | `claim_failed` | The "sent" state could not be saved before sending, so nothing was sent | The next run tries again. If it repeats, the cron cannot write to `alert_settings`. |
-| `claim_conflict` | The saved state changed between this run reading it and claiming it | Expected only if two runs overlapped. If it appears on an ordinary run, or every day, the guarded update is not matching: alerts are not going out. Tell the CTO the same day. |
 | `send_outcome_unknown` | Resend's answer left it unclear whether the email was delivered; the dogs stay recorded as sent | Check Resend's sent list for that user and day. If nothing went out, those dogs were missed. |
 | `claimed_never_sent` | An alert was recorded as sent in the last three days but no send was logged for it | An earlier run was killed mid-send, or could not undo a failed send. Repeats for up to three days, then stops. The user is still processed normally. |
 | `error_claim_not_released` | The send failed and the saved state could not be put back | Those dogs are recorded as sent and will not be emailed. Tell the CEO; it needs a decision on whether to correct the row by hand, which is a production data change and so Sam's. |
