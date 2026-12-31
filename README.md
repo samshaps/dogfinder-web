@@ -120,8 +120,8 @@ EMAIL_TERMS_URL=https://dogyenta.com/terms
 OPENAI_API_KEY=your_openai_api_key
 
 # Cron
-CRON_SECRET_PROD=your_prod_cron_secret
-CRON_SECRET_STAGING=your_staging_cron_secret
+CRON_SECRET=your_cron_secret
+ADMIN_SECRET=your_admin_secret
 ```
 
 ### 4. Database Setup

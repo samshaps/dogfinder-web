@@ -6,23 +6,36 @@ import {
   EmailEventType,
   EmailDogMatch
 } from './types';
-import { getSupabaseClient } from '@/lib/supabase';
+import { buildResultsPath } from './results-link';
+import { toPreferenceList } from './excluded-breeds';
+import { describeErrorForLog } from './log-safe';
+import { isIdempotencyConflict, DUPLICATE_SEND_CODE } from './send-once';
 import { signUnsubToken } from '@/lib/tokens';
-import { getUserPreferences } from '@/lib/supabase-auth';
+// Server-side (service role) client. email_events and users are protected by RLS
+// (migrations/1760029096432_enable_rls.sql), so the anon client from '@/lib/supabase'
+// can neither look up a user by email nor insert an event.
+import { getSupabaseClient } from '@/lib/supabase-auth';
 import { appConfig } from '@/lib/config';
 import { getDogPronouns, normalizeDogGender, applyDogPronouns } from '@/lib/utils/pronouns';
-import { generateTop3Reasoning } from '@/lib/explanation';
+import { generateTop3Reasoning, wasWrittenByAi } from '@/lib/explanation';
 import { normalizeUserPreferences } from '@/lib/normalization';
 import type { Dog as SchemaDog, DogAnalysis, UserPreferences } from '@/lib/schemas';
+
+/**
+ * Carries the built Resend request from one attempt to the next. Create one
+ * empty object per alert and pass it to every attempt of that alert.
+ */
+export type AlertSendReuse = { request?: Parameters<ReturnType<typeof getResendClient>['emails']['send']>[0] };
 
 /**
  * Send a dog match alert email to a user
  */
 export async function sendDogMatchAlert(
-  templateData: EmailTemplateData
+  templateData: EmailTemplateData,
+  options: { idempotencyKey?: string; reuse?: AlertSendReuse } = {}
 ): Promise<EmailServiceResponse> {
   try {
-    console.log('📧 Sending dog match alert email to:', templateData.user.email);
+    console.log('📧 Sending dog match alert email');
     
     // Validate template data
     const validationResult = EmailTemplateDataSchema.safeParse(templateData);
@@ -33,7 +46,8 @@ export async function sendDogMatchAlert(
       console.error('❌ Email template validation failed:', errorMessage);
       
       await logEmailEvent({
-        userId: templateData.user.email,
+        userId: templateData.user.id,
+        email: templateData.user.email,
         eventType: 'alert_failed',
         metadata: { 
           error: 'Validation failed',
@@ -48,41 +62,54 @@ export async function sendDogMatchAlert(
     }
     
     const resend = getResendClient();
-    
-    // Generate email HTML content
-    const token = signUnsubToken({
-      sub: templateData.user.email,
-      scope: 'alerts+unsubscribe', // New scope for single unsubscribe path
-      jti: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-    });
-    const withLink = {
-      ...templateData,
-      unsubscribeUrl: `${EMAIL_CONFIG.unsubscribeUrl}?token=${encodeURIComponent(token)}`,
-    };
-    const htmlContent = generateEmailHTML(withLink);
-    const textContent = generateEmailText(withLink);
-    
+
+    // Build the request once per alert. A retry must send exactly the same
+    // body: Resend replays its first answer for a repeated key only when the
+    // body is identical, and refuses a different body with a 409. The
+    // unsubscribe token and the "posted N hours ago" text both change with
+    // time, so the caller passes one `reuse` object for all attempts.
+    let request = options.reuse?.request;
+    if (!request) {
+      const token = signUnsubToken({
+        sub: templateData.user.email,
+        scope: 'alerts+unsubscribe', // New scope for single unsubscribe path
+        jti: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      });
+      const withLink = {
+        ...templateData,
+        unsubscribeUrl: `${EMAIL_CONFIG.unsubscribeUrl}?token=${encodeURIComponent(token)}`,
+      };
+      request = {
+        from: EMAIL_CONFIG.from,
+        to: [templateData.user.email],
+        replyTo: EMAIL_CONFIG.replyTo,
+        subject: generateEmailSubject(templateData),
+        html: generateEmailHTML(withLink),
+        text: generateEmailText(withLink),
+        headers: {
+          'X-Entity-Ref-ID': options.idempotencyKey || `dog-alert-${templateData.user.email}-${Date.now()}`,
+          'List-Unsubscribe': `<${withLink.unsubscribeUrl}>, <mailto:${EMAIL_CONFIG.replyTo}?subject=unsubscribe>`,
+          // No List-Unsubscribe-Post: the unsubscribe page does not accept the one-click POST,
+          // so a mail client would report success when nothing had happened.
+          'List-ID': 'DogYenta Alerts <alerts.dogyenta.com>',
+        },
+        tags: [
+          { name: 'type', value: 'dog-alert' },
+          { name: 'user', value: templateData.user.email.replace(/[^a-zA-Z0-9]/g, '_') },
+          { name: 'matches', value: templateData.matches.length.toString() },
+        ],
+      };
+      if (options.reuse) options.reuse.request = request;
+    }
+
     // Send email via Resend
-    console.log('📤 Calling Resend API to send alert to:', templateData.user.email);
-    const result = await resend.emails.send({
-      from: EMAIL_CONFIG.from,
-      to: [templateData.user.email],
-      replyTo: EMAIL_CONFIG.replyTo,
-      subject: generateEmailSubject(templateData),
-      html: htmlContent,
-      text: textContent,
-      headers: {
-        'X-Entity-Ref-ID': `dog-alert-${templateData.user.email}-${Date.now()}`,
-        'List-Unsubscribe': `<${withLink.unsubscribeUrl}>, <mailto:${EMAIL_CONFIG.replyTo}?subject=unsubscribe>`,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        'List-ID': 'DogYenta Alerts <alerts.dogyenta.com>',
-      },
-      tags: [
-        { name: 'type', value: 'dog-alert' },
-        { name: 'user', value: templateData.user.email.replace(/[^a-zA-Z0-9]/g, '_') },
-        { name: 'matches', value: templateData.matches.length.toString() },
-      ],
-    });
+    console.log('📤 Calling Resend API to send alert');
+    const result = await resend.emails.send(
+      request,
+      // With a key, Resend will not deliver a second email under the same key
+      // for 24 hours (see lib/email/send-once.ts).
+      options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined
+    );
 
     console.log('📥 Resend API response:', {
       hasError: !!result.error,
@@ -91,9 +118,23 @@ export async function sendDogMatchAlert(
     });
 
     if (result.error) {
-      console.error('❌ Email send failed:', result.error);
+      const errorCode = typeof (result.error as any).name === 'string' ? (result.error as any).name : undefined;
+      if (isIdempotencyConflict(errorCode)) {
+        // Not a failed alert: an email under this key has already been sent, or
+        // is being sent by another request. Nothing was delivered by this call.
+        console.warn('⚠️ Resend refused a repeat send for this idempotency key:', errorCode);
+        return {
+          success: false,
+          duplicate: errorCode === DUPLICATE_SEND_CODE,
+          errorCode,
+          error: result.error.message || 'An alert with this idempotency key was already sent',
+        };
+      }
+
+      console.error('❌ Email send failed:', describeErrorForLog(result.error));
       await logEmailEvent({
-        userId: templateData.user.email, // Using email as userId for now
+        userId: templateData.user.id,
+        email: templateData.user.email,
         eventType: 'alert_failed',
         metadata: { error: result.error },
       });
@@ -108,14 +149,16 @@ export async function sendDogMatchAlert(
       
       return {
         success: false,
+        errorCode,
         error: errorMessage,
       };
     }
 
     if (!result.data || !result.data.id) {
-      console.error('❌ Resend returned success but no message ID:', JSON.stringify(result, null, 2));
+      console.error('❌ Resend returned success but no message ID');
       await logEmailEvent({
-        userId: templateData.user.email,
+        userId: templateData.user.id,
+        email: templateData.user.email,
         eventType: 'alert_failed',
         metadata: { error: 'Invalid response from Resend - no message ID' },
       });
@@ -129,7 +172,8 @@ export async function sendDogMatchAlert(
     
     // Log successful email event
     await logEmailEvent({
-      userId: templateData.user.email,
+      userId: templateData.user.id,
+      email: templateData.user.email,
       eventType: 'alert_sent',
       emailProvider: 'resend',
       messageId: result.data?.id,
@@ -145,10 +189,11 @@ export async function sendDogMatchAlert(
     };
 
   } catch (error) {
-    console.error('❌ Email service error:', error);
+    console.error('❌ Email service error:', describeErrorForLog(error));
     
     await logEmailEvent({
-      userId: templateData.user.email,
+      userId: templateData.user.id,
+      email: templateData.user.email,
       eventType: 'alert_failed',
       metadata: { error: error instanceof Error ? error.message : 'Unknown error' },
     });
@@ -178,16 +223,25 @@ export async function fetchAIReasoningForDogs(
     console.log(`🤖 Fetching AI reasoning for ${dogs.length} dogs (userId: ${userId}) via generateTop3Reasoning`);
 
     // Map raw DB preferences to UserPreferences so we can build EffectivePreferences
-    const userPreferences: UserPreferences = {
-      zipCodes: preferences?.zip_codes || (preferences?.location ? [preferences.location] : []),
-      radiusMi: preferences?.radius || preferences?.radius_mi || 50,
-      age: preferences?.age_preferences || preferences?.age || [],
-      size: preferences?.size_preferences || preferences?.size || [],
-      energy: preferences?.energy_level || preferences?.energy || undefined,
-      temperament: preferences?.temperament_traits || preferences?.temperament || [],
-      breedsInclude: preferences?.include_breeds || preferences?.breed || [],
-      breedsExclude: preferences?.exclude_breeds || [],
+    // Every stored preference goes through toPreferenceList: a value saved as a
+    // single string is a list of one, and anything else unusable is empty.
+    const stored = (...values: unknown[]): string[] => {
+      for (const value of values) {
+        const items = toPreferenceList(value);
+        if (items.length > 0) return items;
+      }
+      return [];
     };
+    const userPreferences = {
+      zipCodes: stored(preferences?.zip_codes, preferences?.location),
+      radiusMi: Number(preferences?.radius) || Number(preferences?.radius_mi) || 50,
+      age: stored(preferences?.age_preferences, preferences?.age),
+      size: stored(preferences?.size_preferences, preferences?.size),
+      energy: stored(preferences?.energy_level, preferences?.energy)[0],
+      temperament: stored(preferences?.temperament_traits, preferences?.temperament),
+      breedsInclude: stored(preferences?.include_breeds, preferences?.breed),
+      breedsExclude: stored(preferences?.exclude_breeds),
+    } as UserPreferences;
 
     const effectivePrefs = normalizeUserPreferences(userPreferences);
 
@@ -200,8 +254,11 @@ export async function fetchAIReasoningForDogs(
           name: dog.name || 'Unknown',
           breeds: Array.isArray(dog.breeds) ? dog.breeds : [],
           age: String(dog.age || 'unknown').toLowerCase(),
-          size: String(dog.size || 'medium').toLowerCase(),
-          energy: String(dog.energy || 'medium').toLowerCase(),
+          // No size on record stays empty: a guessed size would be matched against the
+          // subscriber's size preference and described to them as fact.
+          size: String(dog.size || '').toLowerCase(),
+          // Same for energy: none on record means none is stated.
+          energy: String(dog.energy || '').toLowerCase(),
           temperament: Array.isArray(dog.tags) ? dog.tags : [],
           location: { distanceMi: dog.location?.distanceMi },
           gender: dog.gender,
@@ -222,7 +279,10 @@ export async function fetchAIReasoningForDogs(
         };
 
         const result = await generateTop3Reasoning(schemaDog, analysis, effectivePrefs);
-        const reason = result.primary || '';
+        // Only a reason the AI wrote goes in the email. The line built without it is made
+        // for the site, where the dog has been scored; here it has not, so the email
+        // leaves the "Why ... fits" box out instead.
+        const reason = wasWrittenByAi(result) ? result.primary || '' : '';
 
         if (!reason) {
           console.warn(`⚠️ Empty AI reasoning for dog ${dogId} (${dog.name})`);
@@ -257,359 +317,24 @@ export async function fetchAIReasoningForDogs(
 }
 
 /**
- * Send a test email to verify email configuration
- * Uses real user preferences and recent dog postings for proper visual QA
+ * Send a test email to verify email configuration.
+ *
+ * Always uses stub dogs and stub preferences. An earlier version tried to load
+ * the user's real preferences and live listings, but that path never ran in
+ * production (its user lookup used the anon client and failed under RLS) and it
+ * expected a different dog shape from the one /api/dogs returns. Keeping the
+ * test email on stub data also means a test send costs no AI or listing calls
+ * and never puts a user's saved preferences into an email to another address.
  */
 export async function sendTestEmail(
   to: string,
   userEmail: string
 ): Promise<EmailServiceResponse> {
   try {
-    console.log('📧 Sending test email to:', to);
-    
-    const resend = getResendClient();
-    const client = getSupabaseClient();
-    
-    // Get user ID and name
-    const { data: userData, error: userError } = await client
-      .from('users')
-      .select('id, name')
-      .eq('email', userEmail)
-      .single();
-
-    if (userError || !userData) {
-      console.warn('⚠️ User not found, using default data:', userError?.message);
-      // Fall back to stub data if user not found
-      return sendTestEmailWithStubData(to, userEmail, resend);
-    }
-
-    const userId = (userData as any).id;
-    const userName = (userData as any).name || 'Dog Lover';
-
-    // Get user preferences
-    const preferences = await getUserPreferences(userId);
-    
-    // Determine zip codes and radius from preferences
-    let zipCodes: string[] = ['10001']; // Default fallback
-    let radiusMi = 50; // Default fallback
-    
-    if (preferences) {
-      // Handle both schema formats: zip_codes array or location single string
-      if (preferences.zip_codes && Array.isArray(preferences.zip_codes) && preferences.zip_codes.length > 0) {
-        zipCodes = preferences.zip_codes;
-      } else if (preferences.location) {
-        zipCodes = [preferences.location];
-      }
-      
-      radiusMi = preferences.radius || preferences.radius_mi || 50;
-    }
-
-    // Convert preferences to search parameters (similar to cron job)
-    const searchParams = new URLSearchParams({
-      zip: zipCodes[0] || '10001',
-      radius: radiusMi.toString(),
-      sort: 'freshness',
-      limit: '5', // Get top 5 for test email
-    });
-
-    // Add optional filters if they exist in preferences
-    if (preferences?.age_preferences && Array.isArray(preferences.age_preferences) && preferences.age_preferences.length > 0) {
-      searchParams.append('age', preferences.age_preferences.join(','));
-    }
-    if (preferences?.size_preferences && Array.isArray(preferences.size_preferences) && preferences.size_preferences.length > 0) {
-      searchParams.append('size', preferences.size_preferences.join(','));
-    }
-    if (preferences?.include_breeds && Array.isArray(preferences.include_breeds) && preferences.include_breeds.length > 0) {
-      searchParams.append('breed', preferences.include_breeds.join(','));
-    }
-    if (preferences?.energy_level) {
-      searchParams.append('energy', preferences.energy_level);
-    }
-
-    // Fetch real dogs from the internal API with timeout protection
-    // Wrap in try-catch to gracefully fall back if it fails
-    let emailMatches: EmailDogMatch[] = [];
-    let totalMatches = 0;
-
-    try {
-      // Construct base URL for server-side fetch
-      // Priority: publicBaseUrl env var > VERCEL_URL > localhost (dev) > production default
-      let baseUrl = appConfig.publicBaseUrl;
-      if (!baseUrl) {
-        if (process.env.VERCEL_URL) {
-          baseUrl = `https://${process.env.VERCEL_URL}`;
-        } else if (process.env.NODE_ENV === 'production') {
-          baseUrl = 'https://dogyenta.com';
-        } else {
-          baseUrl = 'http://localhost:3000';
-        }
-      }
-      console.log('🔍 Fetching real dogs for test email with params:', searchParams.toString());
-      console.log('🔍 Using base URL:', baseUrl);
-      
-      // Timeout based on benchmark data:
-      // - Warm requests: ~100-230ms
-      // - Cold starts: 3-5.5s (backend spin-up)
-      // - P95: 3.3s, P99: 5.5s
-      // Using 8s to handle cold starts while still failing fast
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 second timeout
-      
-      const dogsResponse = await fetch(`${baseUrl}/api/dogs?${searchParams.toString()}`, {
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (dogsResponse.ok) {
-        const dogsData = await dogsResponse.json();
-        const dogs = dogsData.items || [];
-        totalMatches = dogsData.total || dogs.length;
-
-        // Get real AI reasoning for test emails as well
-        console.log('🤖 Fetching AI reasoning for test email...');
-        const aiReasons = await fetchAIReasoningForDogs(userId, dogs.slice(0, 5), preferences).catch((err) => {
-          console.warn('⚠️ AI reasoning fetch failed for test email, continuing with fallback:', err instanceof Error ? err.message : 'Unknown error');
-          return {};
-        });
-
-        // Transform dogs to email format
-        emailMatches = dogs.slice(0, 5).map((dog: any) => {
-          // Extract breeds
-          const breeds: string[] = [];
-          if (dog.breeds?.primary) breeds.push(dog.breeds.primary);
-          if (dog.breeds?.secondary) breeds.push(dog.breeds.secondary);
-          if (breeds.length === 0) breeds.push('Mixed Breed');
-
-          // Extract photos
-          const photos: string[] = [];
-          if (dog.photos && dog.photos.length > 0) {
-            dog.photos.forEach((photo: any) => {
-              if (photo.large) photos.push(photo.large);
-              else if (photo.medium) photos.push(photo.medium);
-              else if (photo.small) photos.push(photo.small);
-            });
-          }
-
-          // Extract temperament from tags/attributes
-          const temperament: string[] = [];
-          if (dog.tags) {
-            dog.tags.forEach((tag: string) => {
-              if (tag && typeof tag === 'string') {
-                temperament.push(tag);
-              }
-            });
-          }
-          if (dog.attributes) {
-            Object.entries(dog.attributes).forEach(([key, value]) => {
-              if (value === true) {
-                temperament.push(key.replace(/_/g, ' '));
-              }
-            });
-          }
-
-          return {
-            id: dog.id || `dog-${Math.random().toString(36).slice(2, 10)}`,
-            name: dog.name || 'Unknown',
-            breeds,
-            age: dog.age || 'Unknown',
-            size: dog.size || 'Unknown',
-            energy: dog.energy || 'medium',
-            temperament,
-            location: {
-              city: dog.contact?.address?.city || dog.city || 'Unknown',
-              state: dog.contact?.address?.state || dog.state || 'Unknown',
-              distanceMi: dog.distance || dog.distanceMi,
-            },
-            photos,
-            matchScore: Math.floor(Math.random() * 20) + 80, // 80-100 for test email
-            reasons: {
-              // Normalize dog.id to string for lookup, handle both string and number IDs
-              // Use empty string when missing - conditional render will hide the section
-              primary150: (() => {
-                const dogIdStr = String(dog.id);
-                const reason = (typeof aiReasons === 'object' && aiReasons !== null && dogIdStr in aiReasons) 
-                  ? (aiReasons as Record<string, string>)[dogIdStr] 
-                  : '';
-                if (!reason) {
-                  console.log(`⚠️ No AI reasoning for dog ${dogIdStr} (${dog.name || 'unknown'}) - will be omitted from email`);
-                }
-                return reason; // Empty string when missing - conditional render hides it
-              })(),
-              blurb50: '',
-            },
-            shelter: {
-              name: dog.organization?.name || dog.shelter?.name || 'Local Shelter',
-              email: dog.contact?.email || dog.shelter?.email,
-              phone: dog.contact?.phone || dog.shelter?.phone,
-            },
-            url: dog.url ? dog.url : (dog.id ? `https://dogyenta.com/results?dog=${dog.id}` : '#'),
-            publishedAt: dog.published_at || dog.publishedAt,
-          };
-        });
-      } else {
-        console.warn('⚠️ Failed to fetch dogs (status:', dogsResponse.status, '), falling back to stub data');
-      }
-    } catch (fetchError) {
-      // Handle timeout or network errors gracefully
-      if (fetchError instanceof Error && (fetchError.name === 'AbortError' || fetchError.message.includes('timeout'))) {
-        console.warn('⚠️ Dog fetch timed out, using stub data with real preferences');
-      } else {
-        console.warn('⚠️ Dog fetch failed, using stub data with real preferences:', fetchError instanceof Error ? fetchError.message : 'Unknown error');
-      }
-    }
-
-    // If no dogs found, use stub data but with real preferences
-    if (emailMatches.length === 0) {
-      console.log('⚠️ No dogs found, using stub data with real preferences');
-      emailMatches = [
-        {
-          id: 'test-dog-1',
-          name: 'Buddy',
-          breeds: ['Golden Retriever', 'Labrador Mix'],
-          age: 'young',
-          size: 'large',
-          energy: 'medium',
-          temperament: ['friendly', 'playful'],
-          location: { city: 'New York', state: 'NY', distanceMi: 5 },
-          photos: ['https://images.unsplash.com/photo-1518717758536-85ae29035b6d?w=400'],
-          matchScore: 95,
-          reasons: {
-            primary150: 'This is a sample dog match shown in your test email. When alerts are enabled, you\'ll see real dog postings that match your preferences!',
-            blurb50: 'Sample match',
-          },
-          shelter: { name: 'Sample Shelter', email: 'info@sample.org' },
-          url: 'https://dogyenta.com/results',
-        },
-      ];
-      totalMatches = 1;
-    }
-
-    // Get alert settings for frequency
-    const { data: alertSettings } = await client
-      .from('alert_settings')
-      .select('cadence')
-      .eq('user_id', userId)
-      .single();
-    
-    const frequency = (alertSettings as any)?.cadence || 'daily';
-
-    // Spread full preferences object if available, otherwise use minimal
-    const testTemplateData: EmailTemplateData = {
-      user: { name: userName, email: userEmail },
-      preferences: {
-        zipCodes,
-        radiusMi,
-        frequency,
-        // Spread all other preference fields if they exist
-        ...(preferences || {}),
-      } as any,
-      matches: emailMatches,
-      unsubscribeUrl: `${EMAIL_CONFIG.unsubscribeUrl}?email=${encodeURIComponent(userEmail)}`,
-      dashboardUrl: EMAIL_CONFIG.dashboardUrl,
-      totalMatches,
-      generatedAt: new Date().toISOString(),
-    };
-
-    const testToken = signUnsubToken({
-      sub: userEmail,
-      scope: 'alerts+cancel',
-      jti: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-    });
-    const testWithLink = {
-      ...testTemplateData,
-      unsubscribeUrl: `${EMAIL_CONFIG.unsubscribeUrl}?token=${encodeURIComponent(testToken)}`,
-    };
-    const htmlContent = generateEmailHTML(testWithLink);
-    const textContent = generateEmailText(testWithLink);
-    
-    console.log('📤 Calling Resend API with:', {
-      from: EMAIL_CONFIG.from,
-      to,
-      replyTo: EMAIL_CONFIG.replyTo,
-    });
-
-    const result = await resend.emails.send({
-      from: EMAIL_CONFIG.from,
-      to: [to],
-      replyTo: EMAIL_CONFIG.replyTo,
-      subject: '🐕 DogFinder Test Email - Email Alerts Setup Complete!',
-      html: htmlContent,
-      text: textContent,
-      headers: {
-        'X-Entity-Ref-ID': `test-email-${to}-${Date.now()}`,
-        'List-Unsubscribe': `<${testWithLink.unsubscribeUrl}>, <mailto:${EMAIL_CONFIG.replyTo}?subject=unsubscribe>`,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        'List-ID': 'DogYenta Alerts <alerts.dogyenta.com>',
-      },
-      tags: [
-        { name: 'type', value: 'test-email' },
-        { name: 'user', value: userEmail.replace(/[^a-zA-Z0-9]/g, '_') },
-      ],
-    });
-
-    console.log('📥 Resend API response:', {
-      hasError: !!result.error,
-      hasData: !!result.data,
-      messageId: result.data?.id,
-    });
-
-    if (result.error) {
-      console.error('❌ Test email failed:', result.error);
-      const errorMessage = result.error.message || 'Failed to send test email';
-      let enhancedError = errorMessage;
-      
-      // Provide helpful guidance for common Resend errors
-      if (errorMessage.includes('domain') || errorMessage.includes('Domain')) {
-        enhancedError = `${errorMessage}. Please verify your domain in the Resend dashboard (resend.com/domains).`;
-      } else if (errorMessage.includes('from') || errorMessage.includes('sender')) {
-        enhancedError = `${errorMessage}. Please verify your sender email address in the Resend dashboard.`;
-      } else if (errorMessage.includes('unverified') || errorMessage.includes('verification')) {
-        enhancedError = `${errorMessage}. In development mode, Resend only sends to verified email addresses. Check your Resend dashboard.`;
-      }
-      
-      return {
-        success: false,
-        error: enhancedError,
-      };
-    }
-
-    // Check if we got a valid response
-    if (!result.data || !result.data.id) {
-      console.warn('⚠️ Resend returned success but no message ID. Full response:', JSON.stringify(result, null, 2));
-      return {
-        success: false,
-        error: 'Email service returned an invalid response. Please check your Resend API key and domain verification status.',
-      };
-    }
-
-    console.log('✅ Test email accepted by Resend:', result.data.id);
-    console.log('⚠️ IMPORTANT: If you don\'t receive the email, check:');
-    console.log('   1. Spam/junk folder');
-    console.log('   2. Domain verification in Resend dashboard (resend.com/domains)');
-    console.log('   3. "From" address verification in Resend');
-    console.log('   4. In development, Resend only sends to verified recipient addresses');
-    
-    await logEmailEvent({
-      userId: userEmail,
-      eventType: 'test_email',
-      emailProvider: 'resend',
-      messageId: result.data.id,
-      metadata: { 
-        testEmail: to,
-        from: EMAIL_CONFIG.from,
-        replyTo: EMAIL_CONFIG.replyTo,
-      },
-    });
-
-    return {
-      success: true,
-      messageId: result.data.id,
-    };
-
+    console.log('📧 Sending test email');
+    return await sendTestEmailWithStubData(to, userEmail, getResendClient());
   } catch (error) {
-    console.error('❌ Test email service error:', error);
+    console.error('❌ Test email service error:', describeErrorForLog(error));
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Unknown error',
@@ -618,8 +343,7 @@ export async function sendTestEmail(
 }
 
 /**
- * Fallback function to send test email with stub data
- * Used when user data cannot be fetched or dogs API fails
+ * Send the test email using stub dogs and stub preferences
  */
 async function sendTestEmailWithStubData(
   to: string,
@@ -646,7 +370,6 @@ async function sendTestEmailWithStubData(
           temperament: ['friendly', 'playful'],
           location: { city: 'New York', state: 'NY', distanceMi: 5 },
           photos: ['https://images.unsplash.com/photo-1518717758536-85ae29035b6d?w=400'],
-          matchScore: 95,
           reasons: {
             primary150: 'This is a sample dog match shown in your test email. When alerts are enabled, you\'ll see real dog postings that match your preferences!',
             blurb50: 'Sample match',
@@ -673,11 +396,7 @@ async function sendTestEmailWithStubData(
     const htmlContent = generateEmailHTML(testWithLink);
     const textContent = generateEmailText(testWithLink);
     
-    console.log('📤 Calling Resend API with stub data:', {
-      from: EMAIL_CONFIG.from,
-      to,
-      replyTo: EMAIL_CONFIG.replyTo,
-    });
+    console.log('📤 Calling Resend API with stub data');
 
     const result = await resend.emails.send({
       from: EMAIL_CONFIG.from,
@@ -702,7 +421,7 @@ async function sendTestEmailWithStubData(
     });
 
     if (result.error) {
-      console.error('❌ Test email failed (stub data):', result.error);
+      console.error('❌ Test email failed (stub data):', describeErrorForLog(result.error));
       let enhancedError = result.error.message || 'Failed to send test email';
       if (enhancedError.includes('domain') || enhancedError.includes('Domain')) {
         enhancedError = `${enhancedError}. Please verify your domain in the Resend dashboard (resend.com/domains).`;
@@ -727,7 +446,7 @@ async function sendTestEmailWithStubData(
     console.log('⚠️ IMPORTANT: If you don\'t receive the email, check domain verification in Resend dashboard');
     
     await logEmailEvent({
-      userId: userEmail,
+      email: userEmail,
       eventType: 'test_email',
       emailProvider: 'resend',
       messageId: result.data?.id,
@@ -740,7 +459,7 @@ async function sendTestEmailWithStubData(
     };
 
   } catch (error) {
-    console.error('❌ Test email stub service error:', error);
+    console.error('❌ Test email stub service error:', describeErrorForLog(error));
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Unknown error',
@@ -748,11 +467,20 @@ async function sendTestEmailWithStubData(
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Log email events to the database with enhanced error handling
+ * Log email events to the database.
+ *
+ * email_events.user_id is a UUID foreign key to users.id. Callers pass the
+ * user's id when they have it; otherwise the id is looked up from the email.
+ * If neither yields a UUID the event is stored with user_id NULL (the column is
+ * nullable) so the audit row is kept. An email address is never written to
+ * user_id: that is what produced Postgres error 22P02 on every cron run.
  */
 async function logEmailEvent(event: {
-  userId: string;
+  userId?: string | null;
+  email?: string;
   eventType: EmailEventType;
   emailProvider?: string;
   messageId?: string;
@@ -760,24 +488,26 @@ async function logEmailEvent(event: {
 }): Promise<void> {
   try {
     const client = getSupabaseClient();
-    
-    // First, get the actual user ID from email if needed
-    let userId = event.userId;
-    
-    // If userId looks like an email, resolve to actual user ID
-    if (event.userId.includes('@')) {
-      const { data: userData, error: userError } = await client
-        .from('users' as any)
+
+    let userId: string | null =
+      event.userId && UUID_RE.test(event.userId) ? event.userId : null;
+
+    if (!userId && event.email) {
+      const { data: userData, error: userError } = await (client as any)
+        .from('users')
         .select('id')
-        .eq('email', event.userId)
-        .single();
+        .eq('email', event.email)
+        .maybeSingle();
 
       if (userError) {
-        console.warn(`⚠️ Could not resolve user ID for email ${event.userId}:`, userError.message);
-        // Continue with email as userId for audit purposes
-      } else {
-        userId = (userData as any)?.id || event.userId;
+        console.warn('⚠️ Could not resolve user ID for email event:', describeErrorForLog(userError));
+      } else if (userData?.id && UUID_RE.test(String(userData.id))) {
+        userId = String(userData.id);
       }
+    }
+
+    if (!userId) {
+      console.warn(`⚠️ Logging ${event.eventType} email event without a user_id (user could not be resolved)`);
     }
 
     // Sanitize metadata to prevent issues
@@ -795,12 +525,12 @@ async function logEmailEvent(event: {
       });
 
     if (insertError) {
-      console.error('❌ Failed to insert email event:', insertError);
+      console.error('❌ Failed to insert email event:', describeErrorForLog(insertError));
     } else {
-      console.log('📝 Email event logged:', event.eventType, event.userId);
+      console.log('📝 Email event logged:', event.eventType);
     }
   } catch (error) {
-    console.error('❌ Failed to log email event:', error);
+    console.error('❌ Failed to log email event:', describeErrorForLog(error));
     // Don't throw - logging failures shouldn't break email sending
   }
 }
@@ -883,64 +613,115 @@ function buildUTMUrl(path: string, content: string, frequency: string = 'na'): s
 }
 
 /**
- * Format "Posted X hours ago" from ISO datetime
+ * Escape text for safe inclusion in email HTML
  */
-function formatTimeAgo(isoString?: string): string {
-  if (!isoString) return '';
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** The address if it is a well-formed http(s) address, otherwise null. */
+function safeHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
   try {
-    const posted = new Date(isoString);
-    const now = new Date();
-    const hoursAgo = Math.floor((now.getTime() - posted.getTime()) / (1000 * 60 * 60));
-    
-    if (hoursAgo < 1) return 'Posted just now';
-    if (hoursAgo === 1) return 'Posted 1 hour ago';
-    if (hoursAgo < 24) return `Posted ${hoursAgo} hours ago`;
-    const daysAgo = Math.floor(hoursAgo / 24);
-    if (daysAgo === 1) return 'Posted 1 day ago';
-    return `Posted ${daysAgo} days ago`;
+    const url = new URL(value.trim());
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null;
   } catch {
-    return '';
+    return null;
   }
+}
+
+// Defaults used when a listing has no shelter name: 'Unknown Shelter' comes from
+// lib/dogProviders.ts and /api/dogs, 'Local Shelter' from the email mapping.
+const PLACEHOLDER_SHELTER_NAMES = new Set(['unknown shelter', 'local shelter']);
+
+/**
+ * The shelter's name, or null when it is missing or one of the placeholders.
+ * Every place that prints a shelter name must go through this, so a reader is
+ * never shown 'Unknown Shelter' as if it were a real organisation.
+ */
+function realShelterName(dog: EmailDogMatch): string | null {
+  const name = typeof dog.shelter?.name === 'string' ? dog.shelter.name.trim() : '';
+  if (!name || PLACEHOLDER_SHELTER_NAMES.has(name.toLowerCase())) return null;
+  return name;
+}
+
+/**
+ * Plain-text line telling the reader how to reach the shelter when a dog has no
+ * working listing link. Empty string when there is nothing useful to say.
+ */
+function describeShelterContact(dog: EmailDogMatch): string {
+  const contact = [dog.shelter.phone, dog.shelter.email].filter(Boolean).join(' · ');
+  const shelterName = realShelterName(dog);
+  if (contact) {
+    return `Listing link unavailable. Contact ${shelterName || 'the shelter'} directly: ${contact}`;
+  }
+  if (shelterName) {
+    return `Listing link unavailable. Search for ${shelterName} to ask about ${dog.name}.`;
+  }
+  return '';
 }
 
 /**
  * Generate a single dog card HTML using table-based layout for email compatibility
  */
 function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['preferences']): string {
-  const photo = dog.photos?.[0] || 'https://dogyenta.com/email/placeholder-dog.png';
-  const alt = `${dog.name} — ${dog.breeds.join(', ')}`;
+  // No photo means no image at all: a placeholder address that does not load shows as a broken image.
+  // Everything from a listing is escaped before it goes into the HTML, and an
+  // address is used only if it is an http(s) address.
+  const photo = safeHttpUrl(dog.photos?.[0]);
+  const name = escapeHtml(String(dog.name ?? ''));
+  const breedList = Array.isArray(dog.breeds) ? dog.breeds.filter((breed) => typeof breed === 'string') : [];
+  const breeds = escapeHtml(breedList.join(', '));
+  const alt = `${name} — ${breeds}`;
+  const listingUrl = safeHttpUrl(dog.url);
   const distance = dog.location.distanceMi ? ` (${Math.round(dog.location.distanceMi)} mi)` : '';
-  const timeAgo = formatTimeAgo(dog.publishedAt);
   const prefs = preferences as any;
-  const dogUrl = dog.url ? buildUTMUrl(dog.url, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
+  const resultsPath = buildResultsPath(prefs.search);
+  // A dog may have no working listing link. Then the button goes to the user's
+  // matches on DogYenta and the card shows how to reach the shelter directly,
+  // mirroring the results page fallback.
+  const hasListingUrl = listingUrl !== null;
+  const cardId = encodeURIComponent(String(dog.id));
+  const dogUrl = escapeHtml(buildUTMUrl(hasListingUrl ? listingUrl : resultsPath, `card_${cardId}`, prefs.frequency || 'na'));
+  const ctaLabel = hasListingUrl ? `View ${name}'s Profile →` : 'See your matches on DogYenta →';
+  const shelterContact = hasListingUrl ? '' : describeShelterContact(dog);
+  const shelterName = realShelterName(dog);
   
   return `
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" 
          style="border:1px solid #e2e8f0;border-radius:12px;margin:16px 0;background:#fff;max-width:600px;">
-    <tr>
+${photo ? `    <tr>
       <td style="padding:0;">
-        <img src="${photo}" width="420" height="280" alt="${alt}" 
+        <img src="${escapeHtml(photo)}" width="420" height="280" alt="${alt}" 
              style="width:100%;max-width:420px;height:auto;border-radius:12px 12px 0 0;display:block;border:none;margin:0 0 12px 0;">
       </td>
-    </tr>
+    </tr>` : ''}
     <tr>
       <td style="padding:16px 20px;">
         <p style="color:#4a5568;font-size:14px;margin:0 0 8px 0;">
-          ${dog.breeds && dog.breeds.length ? dog.breeds.join(', ') : 'Mixed Breed'}
+          ${breeds || 'Mixed Breed'}
         </p>
-        <h3 style="margin:0 0 12px 0;font-size:20px;line-height:1.2;color:#1f2937;font-weight:700;">${dog.name}</h3>
+        <h3 style="margin:0 0 12px 0;font-size:20px;line-height:1.2;color:#1f2937;font-weight:700;">${name}</h3>
         <div style="margin:0 0 12px 0;">
           <span style="color:#6b7280;font-size:13px;">
-            ${distance}${timeAgo ? ' · ' + timeAgo : ''}
+            ${distance}
           </span>
         </div>
-        ${dog.shelter.name ? `
+        ${shelterName ? `
         <div style="color:#9ca3af;font-size:12px;margin-bottom:12px;">
-          From: ${dog.shelter.name}${distance ? ' · ' + distance.trim() : ''}
+          From: ${escapeHtml(shelterName)}${distance ? ' · ' + distance.trim() : ''}
         </div>` : ''}
         ${dog.reasons?.primary150 ? `
         <div style="background:#f3f4f6;border-radius:8px;padding:12px;margin:12px 0;color:#374151;font-size:14px;line-height:1.5;">
-          <strong>Why ${dog.name} fits:</strong> ${dog.reasons.primary150}
+          <strong>Why ${name} fits:</strong> ${escapeHtml(String(dog.reasons.primary150))}
+        </div>` : ''}
+        ${shelterContact ? `
+        <div style="color:#4a5568;font-size:13px;line-height:1.5;margin:12px 0;">
+          ${escapeHtml(shelterContact)}
         </div>` : ''}
         <!--[if mso]>
         <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="${dogUrl}" 
@@ -948,7 +729,7 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
                      style="height:44px;v-text-anchor:middle;width:260px;margin-top:8px;">
           <w:anchorlock/>
           <center style="color:#ffffff;font-family:Segoe UI, Arial, sans-serif;font-size:16px;font-weight:700;">
-            View ${dog.name}'s Profile →
+            ${ctaLabel}
           </center>
         </v:roundrect>
         <![endif]-->
@@ -956,7 +737,7 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
         <a href="${dogUrl}" 
            style="display:inline-block;background:#667eea;color:#fff;padding:12px 24px;border-radius:8px;
                   font-weight:700;font-size:16px;text-decoration:none;margin-top:8px;min-height:44px;line-height:44px;text-align:center;">
-          View ${dog.name}'s Profile →
+          ${ctaLabel}
         </a>
         <![endif]>
       </td>
@@ -970,7 +751,7 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
 function generateEmailHTML(data: EmailTemplateData): string {
   const { user, matches, preferences, unsubscribeUrl } = data;
   const prefs = preferences as any; // Access full preferences object
-  const resultsUrl = buildUTMUrl('/results', 'dashboard_cta_top', prefs.frequency || 'na');
+  const resultsUrl = buildUTMUrl(buildResultsPath(prefs.search), 'dashboard_cta_top', prefs.frequency || 'na');
   const findUrl = buildUTMUrl('/find', 'manage_prefs_footer', prefs.frequency || 'na');
   const companyName = EMAIL_CONFIG.companyName || 'DogYenta';
   const physicalAddress = EMAIL_CONFIG.physicalAddress;
@@ -981,7 +762,7 @@ function generateEmailHTML(data: EmailTemplateData): string {
   
   // Format ZIP list for preheader
   const zipList = formatZipList(preferences?.zipCodes || []);
-  const preheader = `Based on your preferences in ${zipList}. View all or manage alerts.`;
+  const preheader = `Based on your preferences in ${escapeHtml(String(zipList))}. View all or manage alerts.`;
   
   // Cap total matches display at 99+
   const totalMatchesDisplay = data.totalMatches >= 99 ? '99+' : data.totalMatches.toString();
@@ -1025,13 +806,13 @@ function generateEmailHTML(data: EmailTemplateData): string {
                             <!-- Summary Box -->
                             <div style="background:#f7fafc;border-left:4px solid #667eea;padding:16px 20px;margin:20px;border-radius:0 8px 8px 0;">
                                 <h2 style="margin:0 0 8px 0;color:#2d3748;font-size:18px;">Your Search Summary</h2>
-                                <p style="margin:4px 0;color:#4a5568;"><strong>Location:</strong> ${preferences.zipCodes.join(', ')} (within ${preferences.radiusMi} miles)</p>
-                                ${prefs?.include_breeds?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Include breeds:</strong> ${prefs.include_breeds.join(', ')}</p>` : ''}
-                                ${prefs?.exclude_breeds?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Exclude breeds:</strong> ${prefs.exclude_breeds.join(', ')}</p>` : ''}
-                                ${prefs?.age_preferences?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Ages:</strong> ${prefs.age_preferences.join(', ')}</p>` : ''}
-                                ${prefs?.size_preferences?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Sizes:</strong> ${prefs.size_preferences.join(', ')}</p>` : ''}
-                                ${prefs?.energy_level ? `<p style="margin:4px 0;color:#4a5568;"><strong>Energy:</strong> ${prefs.energy_level}</p>` : ''}
-                                ${prefs?.temperament_traits?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Temperament:</strong> ${prefs.temperament_traits.join(', ')}</p>` : ''}
+                                <p style="margin:4px 0;color:#4a5568;"><strong>Location:</strong> ${toPreferenceList(preferences.zipCodes).map(escapeHtml).join(', ')} (within ${escapeHtml(String(preferences.radiusMi))} miles)</p>
+                                ${summaryLine('Include breeds', prefs?.include_breeds)}
+                                ${summaryLine('Exclude breeds', prefs?.exclude_breeds)}
+                                ${summaryLine('Ages', prefs?.age_preferences)}
+                                ${summaryLine('Sizes', prefs?.size_preferences)}
+                                ${summaryLine('Energy', prefs?.energy_level)}
+                                ${summaryLine('Temperament', prefs?.temperament_traits)}
                                 <p style="margin:4px 0;color:#4a5568;"><strong>Matches Found:</strong> ${totalMatchesDisplay} · showing top ${data.matches.length}</p>
                             </div>
                             
@@ -1110,7 +891,7 @@ function generateEmailHTML(data: EmailTemplateData): string {
 function generateEmailText(data: EmailTemplateData): string {
   const { user, matches, preferences, unsubscribeUrl } = data;
   const prefs = preferences as any;
-  const resultsUrl = buildUTMUrl('/results', 'dashboard_text', prefs.frequency || 'na');
+  const resultsUrl = buildUTMUrl(buildResultsPath(prefs.search), 'dashboard_text', prefs.frequency || 'na');
   const findUrl = buildUTMUrl('/find', 'manage_prefs_footer', prefs.frequency || 'na');
   const companyName = EMAIL_CONFIG.companyName || 'DogYenta';
   const physicalAddress = EMAIL_CONFIG.physicalAddress;
@@ -1124,17 +905,21 @@ function generateEmailText(data: EmailTemplateData): string {
   
   matches.forEach((dog: EmailDogMatch, i: number) => {
     const dist = dog.location.distanceMi ? ` (${Math.round(dog.location.distanceMi)} mi)` : '';
-    const dogUrl = dog.url ? buildUTMUrl(dog.url, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
-    const timeAgo = formatTimeAgo(dog.publishedAt);
+    const dogUrl = dog.url ? buildUTMUrl(dog.url, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl(buildResultsPath(prefs.search), `card_${dog.id}`, prefs.frequency || 'na');
+    const shelterContact = dog.url ? '' : describeShelterContact(dog);
     
     text += `${i+1}. ${dog.name}\n`;
     text += `   ${dog.breeds && dog.breeds.length ? dog.breeds.join(', ') : 'Mixed Breed'}\n`;
-    text += `   ${dist}${timeAgo ? ' · ' + timeAgo : ''}\n`;
-    if (dog.shelter.name) {
-      text += `   From: ${dog.shelter.name}${dist ? ' · ' + dist.trim() : ''}\n`;
+    if (dist) text += `   ${dist.trim()}\n`;
+    const shelterName = realShelterName(dog);
+    if (shelterName) {
+      text += `   From: ${shelterName}${dist ? ' · ' + dist.trim() : ''}\n`;
     }
     if (dog.reasons?.primary150) {
       text += `   Why: ${dog.reasons.primary150}\n`;
+    }
+    if (shelterContact) {
+      text += `   ${shelterContact}\n`;
     }
     text += `   ${dogUrl}\n\n`;
   });
@@ -1150,4 +935,15 @@ function generateEmailText(data: EmailTemplateData): string {
   text += `Terms: ${termsUrl}\n`;
   
   return text;
+}
+
+/**
+ * One line of the "your preferences" summary, or nothing when the preference
+ * is empty. Takes a list or a single string, so a value stored in either form
+ * prints instead of failing the whole email.
+ */
+function summaryLine(label: string, value: unknown): string {
+  const items = toPreferenceList(value);
+  if (items.length === 0) return '';
+  return `<p style="margin:4px 0;color:#4a5568;"><strong>${label}:</strong> ${items.map(escapeHtml).join(', ')}</p>`;
 }

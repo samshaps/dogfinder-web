@@ -3,20 +3,12 @@ import { Dog, EffectivePreferences, DogAnalysis, Origin } from './schemas';
 import { buildFactPack } from './facts';
 import { verifyBlurb, verifyBlurbWithTemperament } from './verify';
 import { COPY_MAX, COPY_SOFT } from './constants/copyLimits';
+import { buildFallbackReason, lastResortReason } from './fallback-reason';
 import { getMultiBreedTemperaments, TemperamentTrait } from './breedTemperaments';
 import { buildReasoningMessages } from './reasoning-messages';
 import { runTextResponse, isOpenAIConfigured } from './openai-client';
 import { sanitizeDescription } from './utils/description-sanitizer';
 import { getDogPronouns, applyDogPronouns, normalizeDogGender } from './utils/pronouns';
-
-function resolveApiUrl(path: string): string {
-  if (typeof window === 'undefined') {
-    const base = process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL || 'http://localhost:3000';
-    const normalized = String(base).startsWith('http') ? String(base) : `https://${base}`;
-    return `${normalized}${path}`;
-  }
-  return path;
-}
 
 /**
  * Explanation Layer
@@ -122,7 +114,7 @@ function createTop3Prompt(dog: Dog, analysis: DogAnalysis, effectivePrefs: Effec
     `Write a warm, natural recommendation about this dog for a potential adopter. Be enthusiastic but grounded — like a knowledgeable friend, not a checklist. Aim for ${COPY_SOFT.TOP - 20} to ${COPY_SOFT.TOP} characters.`,
     `Address the reader as "you" (the adopter only — never address the dog as "you"). No names or PII.`,
     hasPrefs
-      ? `Naturally weave in which user preferences were satisfied, using brief parenthetical citations (e.g., "(requested: calm temperament)"). Acknowledge any gaps positively without discarding the dog. Only cite preferences explicitly listed below — do not invent any.`
+      ? `Naturally weave in which user preferences were satisfied. Acknowledge any gaps positively without discarding the dog. Only reference preferences explicitly listed below — do not invent any.`
       : `No user preferences were provided. Focus entirely on the dog's personality, charm, and what makes this breed special. Do not mention size unless it appears in the dog facts below. Use engaging language like "known for", "thrives on", "excels at".`,
     hasDescription
       ? `Use the shelter description below as an evidence source — summarize relevant facts in your own words (training, demeanor, compatibility). Do not copy verbatim.`
@@ -142,7 +134,10 @@ function createTop3Prompt(dog: Dog, analysis: DogAnalysis, effectivePrefs: Effec
     `Pronouns: ${pronouns.subject}/${pronouns.object}/${pronouns.possessiveAdjective} (${pronouns.noun})`,
     hasDescription ? `Shelter description: ${sanitizedDescription}` : '',
     `Matched facets: ${JSON.stringify(matched_facets)}`,
-    breed_exact ? `Exact breed label: ${breed_label}` : ''
+    breed_exact ? `Exact breed label: ${breed_label}` : '',
+    (!breed_exact && breed_fuzzy && effectivePrefs.breeds.include.length > 0)
+      ? `Breed preference (fuzzy match): ${effectivePrefs.breeds.include.join(', ')}`
+      : ''
   ].filter(Boolean).join('\n');
 
   return `${header}\n\n${body}`;
@@ -195,8 +190,10 @@ function parseJSONResponse(response: string): any {
 export async function generateTop3Reasoning(
   dog: Dog, 
   analysis: DogAnalysis, 
-  effectivePrefs: EffectivePreferences
+  effectivePrefs: EffectivePreferences,
+  options: { useAi?: boolean } = {}
 ): Promise<{ primary: string; additional: string[]; concerns: string[] }> {
+  const useAi = options.useAi !== false;
   const BODY_CAP = COPY_MAX.TOP - 1; // leave room to append final period
   const debug = (() => {
     if (typeof window !== 'undefined') {
@@ -258,6 +255,10 @@ export async function generateTop3Reasoning(
     const isServerSide = typeof window === 'undefined';
     let raw: string;
     
+    if (!useAi) {
+      // The caller is not allowed to spend on the AI provider for this request.
+      throw new Error('AI step skipped for this request');
+    }
     if (isServerSide && isOpenAIConfigured()) {
       // Direct OpenAI call - much faster, no HTTP overhead
       const messages = buildReasoningMessages(prompt, {
@@ -272,45 +273,17 @@ export async function generateTop3Reasoning(
         temperature: 0.4,
       });
     } else {
-      // HTTP API call (client-side or fallback)
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000); // 15 second timeout
-      try {
-        const pronounPayload = {
-          subject: pronouns.subject,
-          object: pronouns.object,
-          possessiveAdjective: pronouns.possessiveAdjective,
-          possessive: pronouns.possessive,
-          reflexive: pronouns.reflexive,
-          noun: pronouns.noun,
-          gender: pronouns.gender,
-          subjectCapitalized: pronouns.subjectCapitalized,
-          objectCapitalized: pronouns.objectCapitalized,
-          possessiveAdjectiveCapitalized: pronouns.possessiveAdjectiveCapitalized
-        };
-        const response = await fetch(resolveApiUrl('/api/ai-reasoning'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            prompt,
-            type: 'free',
-            max_tokens: 220,
-            temperature: 0.4,
-            pronouns: pronounPayload,
-            dogName: dog.name
-          }),
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(`AI service error: ${response.status}`);
-        const data = await response.json();
-        raw = typeof data.reasoning === 'string' ? data.reasoning : '';
-      } finally {
-        clearTimeout(timeoutId);
-      }
+      // No AI provider here. The catch below turns this into the fallback text.
+      throw new Error('AI provider is not configured');
     }
     
     const parsed = parseJSONResponse(raw);
     let text = typeof parsed?.text === 'string' ? parsed.text : '';
+    // Empty, or nothing but punctuation and spaces: the AI wrote nothing. Stop here,
+    // before the checks below can add a sentence of their own to it.
+    if (!hasWords(text)) {
+      throw new Error('No reasoning text returned');
+    }
     const cited = Array.isArray(parsed?.cited) ? parsed.cited : [];
     const hasPrefs = (facts.prefs || []).length > 0;
     if (hasPrefs && cited.length === 0) {
@@ -323,9 +296,15 @@ export async function generateTop3Reasoning(
       processed = sanitizePerspective(processed);
     }
     if (!hasPrefs) processed = sanitizeNoPreferenceClaims(processed);
-    processed = applyDogPronouns(processed, pronouns);
+    processed = stripCitationParentheticals(applyDogPronouns(processed, pronouns));
     // Verification and tighten pass (with temperament checking)
     const v = verifyBlurbWithTemperament(processed, facts, dog, { lengthCap: BODY_CAP, hasDescription });
+    // The check appends "Matches your <preference>." when it finds none mentioned.
+    // If that clause is all that is left (the AI's own words were removed as
+    // unsupported), the sentence is the check's, not the AI's: treat it as a failure.
+    if (!hasWords(v.fixed.replace(/\s*Matches your [^.]*\.?\s*$/, ''))) {
+      throw new Error('No reasoning text left after verification');
+    }
     processed = v.fixed;
     const primaryFinal = finalClamp(processed, COPY_MAX.TOP);
     if (debug) {
@@ -336,100 +315,21 @@ export async function generateTop3Reasoning(
       // eslint-disable-next-line no-console
       console.log('[reasoning] TOP150 final (ai=true):', primaryFinal);
     }
-    return { primary: primaryFinal, additional: [], concerns: [] };
+    const written = { primary: primaryFinal, additional: [], concerns: [] };
+    aiWritten.add(written);
+    return written;
   } catch (error) {
     console.warn('AI reasoning failed, using fallback:', error);
   }
-  const fb = generateFallbackTop3Reasoning(dog, analysis, effectivePrefs);
-  const debug2 = (() => {
-    if (typeof window !== 'undefined') {
-      try { return new URLSearchParams(window.location.search).get('DEBUG_REASONING') === '1'; } catch { return false; }
-    }
-    return process.env.DEBUG_REASONING === '1';
-  })();
-  if (debug2) {
-    // eslint-disable-next-line no-console
-    console.log('[reasoning] TOP150 final (ai=false):', fb.primary);
+  // The built line is returned exactly as built. It is not passed through the
+  // checks that tidy AI-written text, because those add and remove words.
+  let hasPreferences = false;
+  try {
+    hasPreferences = (buildFactPack(effectivePrefs, dog).prefs || []).length > 0;
+  } catch {
+    return { primary: lastResortReason(dog), additional: [], concerns: [] };
   }
-  let fbProcessed = scrubPII(fb.primary);
-  fbProcessed = sanitizePerspective(fbProcessed);
-  if ((buildFactPack(effectivePrefs, dog).prefs || []).length === 0) {
-    fbProcessed = sanitizeNoPreferenceClaims(fbProcessed);
-  }
-  fbProcessed = applyDogPronouns(fbProcessed, pronouns);
-  const hasDescFallback = (dog.rawDescription && sanitizeDescription(dog.rawDescription).length > 0) || false;
-  const v2 = verifyBlurbWithTemperament(fbProcessed, buildFactPack(effectivePrefs, dog), dog, { lengthCap: BODY_CAP, hasDescription: hasDescFallback });
-  return { ...fb, primary: finalClamp(v2.fixed, COPY_MAX.TOP) };
-}
-
-export async function generateAllMatchesReasoning(): Promise<string> {
-  return '';
-}
-
-/**
- * Fallback reasoning for Top 3 when AI fails
- */
-function generateFallbackTop3Reasoning(
-  dog: Dog,
-  analysis: DogAnalysis,
-  effectivePrefs: EffectivePreferences
-): { primary: string; additional: string[]; concerns: string[] } {
-  const fp = buildFactPack(effectivePrefs, dog);
-  const hasPrefs = (fp.prefs || []).length > 0;
-  const matchedPrefs = analysis.matchedPrefs.slice(0, 2);
-  
-  let primary: string;
-  if (hasPrefs && matchedPrefs.length > 0) {
-    // Only cite actual matched preferences
-    primary = `${matchedPrefs.join(' and ')} make this a great match for you.`;
-  } else if (hasPrefs) {
-    // User has preferences but no matches - focus on dog traits
-    const dogTrait = fp.dogTraits.find(t => t.endsWith(' energy') || ['small','medium','large','xl'].includes(t) || t === 'quiet' || t.includes('friendly')) || '';
-    primary = dogTrait ? `A ${dogTrait} ${dog.breeds[0] || 'dog'}.` : `${dog.name} is a wonderful ${dog.breeds[0] || 'dog'}.`;
-  } else {
-    // No user preferences - highlight breed's positive characteristics with engaging descriptions
-    const breedName = dog.breeds[0] || 'dog';
-    // Don't include size when no user preferences are provided
-    
-    // Create breed-specific positive descriptions
-    const breedDescriptions: Record<string, string[]> = {
-      'great pyrenees': ['gentle giants', 'protective', 'calm', 'loyal', 'excellent with families'],
-      'australian shepherd': ['highly intelligent', 'energetic', 'loyal', 'excellent working dogs', 'great with active families'],
-      'golden retriever': ['friendly', 'intelligent', 'loyal', 'great with kids', 'easy to train'],
-      'labrador retriever': ['friendly', 'outgoing', 'loyal', 'great family dogs', 'easy to train'],
-      'german shepherd': ['intelligent', 'loyal', 'protective', 'versatile', 'excellent working dogs'],
-      'border collie': ['highly intelligent', 'energetic', 'loyal', 'excellent herding dogs', 'great for active owners'],
-      'beagle': ['friendly', 'curious', 'great with kids', 'loyal', 'good family dogs'],
-      'poodle': ['intelligent', 'hypoallergenic', 'loyal', 'easy to train', 'great family dogs'],
-      'bulldog': ['calm', 'friendly', 'loyal', 'great apartment dogs', 'good with kids'],
-      'siberian husky': ['energetic', 'friendly', 'loyal', 'beautiful', 'great for active families']
-    };
-    
-    // Find matching breed description
-    const breedKey = breedName.toLowerCase();
-    const breedTraits = breedDescriptions[breedKey] || breedDescriptions[Object.keys(breedDescriptions).find(key => breedKey.includes(key)) || ''] || [];
-    
-    if (breedTraits.length > 0) {
-      // Use the first 2-3 most appealing traits
-      const selectedTraits = breedTraits.slice(0, 2);
-      primary = `A ${breedName} known for being ${selectedTraits.join(' and ')}.`;
-    } else {
-      // Fallback to generic positive description
-      const energy = fp.dogTraits.find(t => t.endsWith(' energy'))?.replace(' energy', '') || '';
-      const temperament = fp.dogTraits.find(t => t.includes('friendly') || t.includes('calm') || t.includes('loyal')) || '';
-      
-      if (energy && temperament) {
-        primary = `A ${breedName} known for being ${energy} and ${temperament}.`;
-      } else if (energy) {
-        primary = `A ${breedName} with ${energy} energy and great potential.`;
-      } else if (temperament) {
-        primary = `A ${breedName} known for being ${temperament}.`;
-      } else {
-        primary = `A wonderful ${breedName} with great potential.`;
-      }
-    }
-  }
-  return { primary: primary.substring(0, COPY_MAX.TOP), additional: [], concerns: [] };
+  return { primary: buildFallbackReason(dog, analysis, hasPreferences), additional: [], concerns: [] };
 }
 
 /**
@@ -456,6 +356,19 @@ export function sanitizeReasoning(text: string, maxLength: number = COPY_MAX.TOP
   sanitized = scrubPII(sanitized);
   if (sanitized && !sanitized.match(/[.!?]$/)) sanitized += '.';
   return sanitized.substring(0, maxLength);
+}
+
+/**
+ * Strip citation-style parentheticals that the LLM may generate even when not instructed to,
+ * e.g. "(requested: calm temperament)", "(mentioned: small size)", "(requested temperament: gentle)".
+ * Only targets the known citation patterns — does not strip all parentheticals.
+ */
+function stripCitationParentheticals(text: string): string {
+  return text
+    .replace(/\((?:requested(?: temperament)?|mentioned):[^)]+\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.])/g, '$1')
+    .trim();
 }
 
 /**
@@ -563,4 +476,17 @@ export function sanitizeNoPreferenceClaims(text: string): string {
   // Clean up spaces and dangling punctuation
   s = s.replace(/\s{2,}/g, ' ').replace(/^,\s*/g, '').replace(/\s*,\s*,/g, ', ').trim();
   return s;
+}
+
+// Results whose text the AI wrote, as opposed to a line built without it.
+/** True when the text has at least one word of two or more letters. */
+function hasWords(text: string): boolean {
+  return /\p{L}{2,}/u.test(text);
+}
+
+const aiWritten = new WeakSet<object>();
+
+/** True only for a result of generateTop3Reasoning whose text was written by the AI. */
+export function wasWrittenByAi(result: object): boolean {
+  return aiWritten.has(result);
 }

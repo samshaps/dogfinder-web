@@ -89,9 +89,10 @@ NEXT_PUBLIC_BASE_URL=http://localhost:3000
 # injects it as Authorization: Bearer <CRON_SECRET> on cron job requests.
 # Generate with: openssl rand -base64 32
 CRON_SECRET=your-cron-secret-here
-# Legacy env-specific variants (used by manual trigger endpoints)
-CRON_SECRET_PROD=your-production-cron-secret-here
-CRON_SECRET_STAGING=your-staging-cron-secret-here
+# ADMIN_SECRET: Required for operator-only routes (POST /api/trigger-cron,
+# POST /api/admin/sync-plans). If it is not set those routes refuse every request.
+# Must be different from CRON_SECRET. Generate with: openssl rand -base64 32
+ADMIN_SECRET=your-admin-secret-here
 
 # ============================================
 # Email Token Security (unsubscribe link signing)

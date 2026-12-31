@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runResponse, isOpenAIConfigured } from '@/lib/openai-client';
+import { checkAiBudget } from '@/lib/api/ai-budget';
 import { detectNormPrefsContradictions } from '@/lib/utils/detect-contradictions';
 
 export type NormPrefs = {
@@ -11,13 +12,39 @@ export type NormPrefs = {
   warnings?: string[];
 };
 
-export async function POST(req: NextRequest) {
-  try {
-    const { guidance } = await req.json();
+// Free text from the search form. Longer input is not sent to the AI provider.
+const MAX_GUIDANCE_LENGTH = 2000;
 
-    // Check if OpenAI is configured
+export async function POST(req: NextRequest) {
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  }
+
+  try {
+    const guidance = body?.guidance;
+
+    if (typeof guidance !== 'string' || guidance.length > MAX_GUIDANCE_LENGTH) {
+      return NextResponse.json({} as NormPrefs);
+    }
+
+    // The allowance is spent only when an AI call can follow: nothing to read, or
+    // no provider, costs nothing.
+    if (guidance.trim().length === 0) {
+      return NextResponse.json({} as NormPrefs);
+    }
     if (!isOpenAIConfigured()) {
       console.warn('OpenAI not configured, returning empty preferences');
+      return NextResponse.json({} as NormPrefs);
+    }
+
+    // Over the allowance, or the limit store is unavailable: skip the AI check.
+    // The search page treats an empty answer as "no warnings".
+    const budget = await checkAiBudget(req, 'normalize-guidance');
+    if (!budget.allowed) {
+      console.log(`normalize-guidance: AI step skipped: ${budget.reason}`);
       return NextResponse.json({} as NormPrefs);
     }
 
@@ -66,8 +93,10 @@ Output JSON only. No prose.`;
     }
     parsed.warnings = detectNormPrefsContradictions(parsed);
     return NextResponse.json(parsed as NormPrefs);
-  } catch (e: any) {
-    return NextResponse.json({ error: e?.message || 'normalize-guidance failed' }, { status: 500 });
+  } catch (e) {
+    // Fixed text: a provider error's own message can carry request or key detail.
+    console.error('normalize-guidance failed:', e instanceof Error ? e.name : 'unknown error');
+    return NextResponse.json({ error: 'normalize-guidance failed' }, { status: 500 });
   }
 }
 

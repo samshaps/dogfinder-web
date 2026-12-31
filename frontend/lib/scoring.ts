@@ -3,7 +3,7 @@ import { dogBreedHit } from '@/utils/breedFuzzy';
 import { getMultiBreedTemperaments, TemperamentTrait } from './breedTemperaments';
 import { isFeatureEnabled } from './featureFlags';
 import { getInferenceConfig } from './config/inference-config';
-import { InferredTraits } from '@/app/api/infer-traits/route';
+import { InferredTraits } from '@/lib/inference/infer-traits';
 
 /**
  * Scoring Layer

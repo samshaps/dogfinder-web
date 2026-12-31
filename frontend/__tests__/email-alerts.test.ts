@@ -36,7 +36,9 @@ const defaultPreferences = {
   temperament_traits: ['friendly'],
 };
 const getUserPreferencesMock = vi.fn().mockResolvedValue({ ...defaultPreferences });
+// The email service uses the server-side (service role) client from supabase-auth
 vi.mock('@/lib/supabase-auth', () => ({
+  getSupabaseClient: getSupabaseClientMock,
   getUserPreferences: getUserPreferencesMock,
 }));
 
@@ -55,7 +57,6 @@ function buildSampleMatch(): EmailTemplateData['matches'][number] {
       distanceMi: 5,
     },
     photos: ['https://example.com/dog1.jpg'],
-    matchScore: 95,
     reasons: {
       primary150: 'Perfect match for your active lifestyle!',
       blurb50: 'Great family dog',
@@ -76,6 +77,7 @@ function setupSupabaseMocks() {
   const usersSelect = vi.fn().mockReturnValue({
     eq: vi.fn().mockReturnValue({
       single: usersSingle,
+      maybeSingle: usersSingle,
     }),
   });
 
@@ -274,7 +276,6 @@ describe('Email Alerts Service', () => {
             temperament: ['friendly'],
             location: { city: 'NYC', state: 'NY' },
             photos: [],
-            matchScore: 95,
             reasons: { primary150: 'Great match!' },
             shelter: { name: 'Test Shelter' },
             url: '#',
@@ -306,7 +307,6 @@ describe('Email Alerts Service', () => {
             temperament: ['friendly'],
             location: { city: 'NYC', state: 'NY' },
             photos: [],
-            matchScore: 95,
             reasons: { primary150: 'Great match!' },
             shelter: { name: 'Test Shelter' },
             url: '#',
@@ -321,7 +321,6 @@ describe('Email Alerts Service', () => {
             temperament: ['playful'],
             location: { city: 'NYC', state: 'NY' },
             photos: [],
-            matchScore: 88,
             reasons: { primary150: 'Active companion!' },
             shelter: { name: 'Test Shelter' },
             url: '#',
