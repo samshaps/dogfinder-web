@@ -16,6 +16,24 @@ Format:
 
 ---
 
+## 2026-12-31 — The drafting session becomes the CEO
+- Decided by: Sam
+- Decision: the session that drafted these files as co-founder continues as
+  the CEO. No separate CEO session is created for now.
+- Why: it already holds the context and the CTO already reports to it, so
+  there is no handoff in which to lose anything.
+- Revisit: if the session becomes unreliable, or to test whether `company/`
+  alone is enough for a fresh agent to run on.
+
+## 2026-12-31 — CTO brought on; first assignment accepted
+- Decided by: CEO, on Sam's instruction to bring on the CTO
+- Decision: the CTO's first work is (A) fixing the two failures in the daily
+  email alert job, with tests and a pull request, and (B) a written
+  merge-or-close recommendation for every in-flight branch. Proposals for the
+  rest of T2 follow; none of that work starts until the CEO accepts it.
+- Why: both are named in T2, and the email job failing daily is the most
+  visible fault in a product meant as a showcase.
+
 ## 2026-12-31 — Targets and governance ratified
 - Decided by: Sam
 - Decision: TARGETS.md and GOVERNANCE.md are in force as written.
