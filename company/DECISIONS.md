@@ -16,6 +16,20 @@ Format:
 
 ---
 
+## 2026-12-31 — `staging` promoted to `main`
+- Decided by: Sam ("promote staging to main for me"); carried out by the CEO.
+  A one-off instruction, not standing permission to merge to `main`.
+- Decision: PR #23 merged `staging` at ebbc837 into `main` as a merge commit
+  at about 18:05 UTC, an hour after the day's alert run.
+- Evidence: production deployment ready on 0fca5a9; the site and health check
+  answer 200; removed routes answer 404; no new errors in the first minutes.
+- Before promotion the day's alert run on the old code failed as on previous
+  days (1 processed, 0 sent, 1 error).
+- Not verified: whether the limit-store variables are set in production (if
+  not, visitors see built reasons instead of AI-written ones), and whether
+  the alert email sends. The run at 17:00 UTC on 1 January is the test; T2's
+  count of 14 clean runs starts there if it is clean.
+
 ## 2026-12-31 — AI limits, fallback wording and email reason box merged to `staging`
 - Decided by: CEO, under Sam's instruction that the CEO performs `staging` merges
 - Decision: merged #17, #21 and #22, as merge commits, after an independent
