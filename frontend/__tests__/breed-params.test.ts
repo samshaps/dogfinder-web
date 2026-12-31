@@ -39,12 +39,16 @@ describe('/api/dogs callers and the route agree on the breed parameter', () => {
 
   it('every name a caller sends is one the route accepts', () => {
     const accepted = ['includeBreeds', 'breed'];
-    const sent = [
-      ...source('app/api/cron/email-alerts/route.ts').matchAll(/queryParams\.append\('(breed|includeBreeds)'/g),
-      ...source('lib/email/service.ts').matchAll(/searchParams\.append\('(breed|includeBreeds)'/g),
-      ...source('lib/api.ts').matchAll(/setCSV\('(breed|includeBreeds)'/g),
-    ].map((m) => m[1]);
-    expect(sent.length).toBeGreaterThanOrEqual(3);
+    const sentBy = (path: string, pattern: RegExp) => [...source(path).matchAll(pattern)].map((m) => m[1]);
+    // The two callers that must exist: the alert cron and the interactive search.
+    const cron = sentBy('app/api/cron/email-alerts/route.ts', /queryParams\.append\('(breed|includeBreeds)'/g);
+    const search = sentBy('lib/api.ts', /setCSV\('(breed|includeBreeds)'/g);
+    expect(cron.length).toBeGreaterThanOrEqual(1);
+    expect(search.length).toBeGreaterThanOrEqual(1);
+    // lib/email/service.ts sent `breed` from the test email until that path was
+    // removed (the test email now uses stub data). Checked in case a sender returns.
+    const service = sentBy('lib/email/service.ts', /searchParams\.append\('(breed|includeBreeds)'/g);
+    const sent = [...cron, ...search, ...service];
     for (const name of sent) expect(accepted).toContain(name);
   });
 });

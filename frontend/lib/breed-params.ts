@@ -3,8 +3,7 @@
  *
  * Two names are in use and both must keep working:
  *  - `includeBreeds`: sent by the interactive search (lib/api.ts)
- *  - `breed`: sent by the alert email cron and the test email
- *    (app/api/cron/email-alerts/route.ts, lib/email/service.ts)
+ *  - `breed`: sent by the alert email cron (app/api/cron/email-alerts/route.ts)
  *
  * Reading only one of them silently drops the filter for the other caller.
  */
