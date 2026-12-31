@@ -226,106 +226,12 @@ export default function EmailAlertSettings({ className = '' }: EmailAlertSetting
             </p>
           </div>
 
-          {/* Max Dogs Per Email */}
-          <div>
-            <label htmlFor="max-dogs-per-email" className="block text-sm font-medium text-gray-700 mb-2">
-              Max Dogs Per Email
-            </label>
-            <select
-              id="max-dogs-per-email"
-              value={settings.maxDogsPerEmail}
-              onChange={(e) => handleUpdateSettings({ maxDogsPerEmail: parseInt(e.target.value) })}
-              disabled={loading}
-              className="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-describedby="max-dogs-description"
-            >
-              <option value={3}>3 dogs - Quick overview</option>
-              <option value={5}>5 dogs - Balanced selection</option>
-              <option value={10}>10 dogs - Comprehensive list</option>
-            </select>
-            <p id="max-dogs-description" className="mt-1 text-sm text-gray-500">
-              Maximum number of dogs to include in each email alert
-            </p>
-          </div>
-
-          {/* Min Match Score */}
-          <div>
-            <label htmlFor="min-match-score" className="block text-sm font-medium text-gray-700 mb-2">
-              Minimum Match Score
-            </label>
-            <select
-              id="min-match-score"
-              value={settings.minMatchScore}
-              onChange={(e) => handleUpdateSettings({ minMatchScore: parseInt(e.target.value) })}
-              disabled={loading}
-              className="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-describedby="match-score-description"
-            >
-              <option value={50}>50% - Show more matches (broader selection)</option>
-              <option value={70}>70% - Good matches (recommended)</option>
-              <option value={85}>85% - Great matches only (high quality)</option>
-            </select>
-            <p id="match-score-description" className="mt-1 text-sm text-gray-500">
-              Only send alerts for dogs above this match score percentage
-            </p>
-          </div>
-
-          {/* Content Options */}
-          <div className="space-y-6">
-            <h4 className="text-sm font-medium text-gray-700">Email Content Options</h4>
-            
-            <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
-              <div className="flex-1">
-                <label htmlFor="include-photos-toggle" className="text-sm font-medium text-gray-700 cursor-pointer">
-                  Include Photos
-                </label>
-                <p className="text-xs text-gray-500 mt-1">Show dog photos in email alerts for better visual appeal</p>
-              </div>
-              <button
-                id="include-photos-toggle"
-                onClick={() => handleUpdateSettings({ includePhotos: !settings.includePhotos })}
-                disabled={loading}
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-all duration-200 ${
-                  settings.includePhotos ? 'bg-blue-600' : 'bg-gray-200'
-                } ${loading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2'}`}
-                role="switch"
-                aria-checked={settings.includePhotos}
-                aria-describedby="photos-description"
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-200 ${
-                    settings.includePhotos ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
-              <div className="flex-1">
-                <label htmlFor="include-reasoning-toggle" className="text-sm font-medium text-gray-700 cursor-pointer">
-                  Include AI Reasoning
-                </label>
-                <p className="text-xs text-gray-500 mt-1">Show why each dog is a good match based on your preferences</p>
-              </div>
-              <button
-                id="include-reasoning-toggle"
-                onClick={() => handleUpdateSettings({ includeReasoning: !settings.includeReasoning })}
-                disabled={loading}
-                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-all duration-200 ${
-                  settings.includeReasoning ? 'bg-blue-600' : 'bg-gray-200'
-                } ${loading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2'}`}
-                role="switch"
-                aria-checked={settings.includeReasoning}
-                aria-describedby="reasoning-description"
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-200 ${
-                    settings.includeReasoning ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
+          {/*
+            Max dogs per email, minimum match score, include photos and include AI
+            reasoning are not offered here: the alert job does not read them and
+            they are not stored, so the controls changed nothing. Bring a control
+            back only together with the behaviour behind it.
+          */}
 
           {/* Test Email */}
           <div className="border-t border-gray-200 pt-6">
