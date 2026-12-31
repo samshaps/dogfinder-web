@@ -16,6 +16,17 @@ Format:
 
 ---
 
+## 2026-12-31 — CMO brought on
+- Decided by: Sam
+- Decision: the CMO role starts now, ahead of the charter's timing (after T1
+  and T2 are on track). First task is research only: a verdict on the
+  unshipped SEO work, the live site as a search engine sees it, the next
+  channels ranked at zero spend, and what must be measured first.
+- Limits: publishes nothing, contacts nobody, spends nothing, changes no
+  product code yet.
+- Risk accepted: there is still no measurement, so traffic work cannot yet be
+  judged. Access for the scorecard remains the blocker for T1.
+
 ## 2026-12-31 — `staging` promoted to `main`
 - Decided by: Sam ("promote staging to main for me"); carried out by the CEO.
   A one-off instruction, not standing permission to merge to `main`.
