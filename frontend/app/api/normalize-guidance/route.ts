@@ -16,8 +16,15 @@ export type NormPrefs = {
 const MAX_GUIDANCE_LENGTH = 2000;
 
 export async function POST(req: NextRequest) {
+  let body: any;
   try {
-    const { guidance } = await req.json();
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  }
+
+  try {
+    const guidance = body?.guidance;
 
     if (typeof guidance !== 'string' || guidance.length > MAX_GUIDANCE_LENGTH) {
       return NextResponse.json({} as NormPrefs);
@@ -86,8 +93,10 @@ Output JSON only. No prose.`;
     }
     parsed.warnings = detectNormPrefsContradictions(parsed);
     return NextResponse.json(parsed as NormPrefs);
-  } catch (e: any) {
-    return NextResponse.json({ error: e?.message || 'normalize-guidance failed' }, { status: 500 });
+  } catch (e) {
+    // Fixed text: a provider error's own message can carry request or key detail.
+    console.error('normalize-guidance failed:', e instanceof Error ? e.name : 'unknown error');
+    return NextResponse.json({ error: 'normalize-guidance failed' }, { status: 500 });
   }
 }
 

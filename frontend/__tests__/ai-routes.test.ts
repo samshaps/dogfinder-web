@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   searchDogs: vi.fn(),
   configured: true,
   matchingCalls: [] as unknown[][],
+  afterMatchingError: null as Error | null,
 }));
 
 vi.mock('@/lib/api/ai-budget', () => ({ checkAiBudget: mocks.checkAiBudget }));
@@ -21,6 +22,10 @@ vi.mock('@/lib/matching-flow', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/matching-flow')>();
   return {
     ...actual,
+    validateMatchingResults: (...args: Parameters<typeof actual.validateMatchingResults>) => {
+      if (mocks.afterMatchingError) throw mocks.afterMatchingError;
+      return actual.validateMatchingResults(...args);
+    },
     processDogMatching: (...args: Parameters<typeof actual.processDogMatching>) => {
       mocks.matchingCalls.push(args);
       return actual.processDogMatching(...args);
@@ -72,6 +77,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.configured = true;
   mocks.matchingCalls.length = 0;
+  mocks.afterMatchingError = null;
   mocks.checkAiBudget.mockReset().mockResolvedValue({ allowed: true, reason: 'ok' });
   mocks.runTextResponse.mockReset().mockResolvedValue(JSON.stringify({ text: AI_TEXT, cited: ['quiet'] }));
   mocks.runResponse.mockReset().mockResolvedValue({ output_text: JSON.stringify({ energy: 'low', notes: ['calm → low'] }) });
@@ -193,18 +199,111 @@ describe('POST /api/match-dogs', () => {
   }, 30_000);
 
   it.each([
-    ['a dog that is not an object', { userPreferences, dogs: ['Buddy'] }],
-    ['breeds that are not a list', { userPreferences, dogs: [{ ...dogs[0], breeds: 'Poodle' }] }],
-    ['a name that is not text', { userPreferences, dogs: [{ ...dogs[0], name: { $ne: 1 } }] }],
-    ['a breed that is not text', { userPreferences, dogs: [{ ...dogs[0], breeds: [['Poodle']] }] }],
     ['preferences that are not an object', { userPreferences: 'anything', dogs }],
+    ['preferences that are a list', { userPreferences: [], dogs }],
     ['a preference list that is not a list', { userPreferences: { ...userPreferences, breedsInclude: 'Poodle' }, dogs }],
+    ['dogs that are not a list', { userPreferences, dogs: { 0: dogs[0] } }],
   ])('refuses %s before any budget or AI call', async (_name, body) => {
     const response = await matchDogs(post('/api/match-dogs', body));
 
     expect(response.status).toBe(400);
     expect(mocks.checkAiBudget).not.toHaveBeenCalled();
     expect(mocks.runTextResponse).not.toHaveBeenCalled();
+  });
+
+  it('answers a body that is not JSON with 400 and no parser text', async () => {
+    const request = new NextRequest('https://example.test/api/match-dogs', { method: 'POST', body: '{"dogs": [oops' });
+
+    const response = await matchDogs(request);
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(body)).not.toMatch(/Unexpected|position|token|oops/i);
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a dog that is not an object', 'Buddy'],
+    ['breeds that are not a list', { ...dogs[0], id: 'bad', breeds: 'Poodle' }],
+    ['a name that is not text', { ...dogs[0], id: 'bad', name: { $ne: 1 } }],
+    ['a breed that is not text', { ...dogs[0], id: 'bad', breeds: [['Poodle']] }],
+    ['a description that is not text', { ...dogs[0], id: 'bad', rawDescription: { text: 'x' } }],
+  ])('leaves out %s and matches the other dogs', async (_name, bad) => {
+    const response = await matchDogs(post('/api/match-dogs', { userPreferences, dogs: [bad, ...dogs] }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    const [, handedDogs] = mocks.matchingCalls[0] as [unknown, Array<{ id: string }>];
+    expect(handedDogs.map((dog) => dog.id)).toEqual(dogs.map((dog) => dog.id));
+    expect(body.results.allMatches).toHaveLength(dogs.length);
+  });
+
+  it.each([
+    ['a distance sent as text', { location: { distanceMi: '12.5' } }, (dog: any) => expect(dog.location.distanceMi).toBe(12.5)],
+    ['a distance that is not a number', { location: { distanceMi: 'near' } }, (dog: any) => expect(dog.location).toEqual({})],
+    ['a location that is not an object', { location: 'Brooklyn' }, (dog: any) => expect(dog.location).toEqual({})],
+    ['a null name', { name: null }, (dog: any) => expect(dog.name).toBe('')],
+    ['a null description, gender, tags and photos', { rawDescription: null, gender: null, tags: null, photos: null }, (dog: any) => expect(dog.id).toBe('1')],
+    ['a numeric phone', { shelter: { name: 'Happy Tails', phone: 5550100 } }, (dog: any) => expect(dog.shelter.phone).toBe('5550100')],
+    ['photos that are not a list', { photos: 'a.jpg' }, (dog: any) => expect(dog.photos).toBeUndefined()],
+    ['a flag that is not a boolean', { barky: 'no', shedLevel: 'none' }, (dog: any) => expect(dog.barky).toBeUndefined()],
+  ])('keeps a dog with %s', async (_name, change, check) => {
+    const response = await matchDogs(post('/api/match-dogs', { userPreferences, dogs: [{ ...dogs[0], ...change }, ...dogs.slice(1)] }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.results.error).toBeUndefined();
+    const [, handedDogs] = mocks.matchingCalls[0] as [unknown, any[]];
+    expect(handedDogs).toHaveLength(dogs.length);
+    check(handedDogs[0]);
+  });
+
+  it.each([
+    ['text that is not a number', 'abc'],
+    ['nothing (null)', null],
+    ['a number sent as text', '50'],
+  ])('falls back to the default radius, and still returns results, for a radius of %s', async (_name, radiusMi) => {
+    const response = await matchDogs(post('/api/match-dogs', { userPreferences: { ...userPreferences, radiusMi }, dogs }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.results.error).toBeUndefined();
+    expect(body.results.allMatches).toHaveLength(dogs.length);
+    const [handedPrefs] = mocks.matchingCalls[0] as [any];
+    expect(handedPrefs.radiusMi === undefined || handedPrefs.radiusMi === 50).toBe(true);
+  });
+
+  it('bounds the two open-ended objects', async () => {
+    const many = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, true]));
+    const response = await matchDogs(post('/api/match-dogs', {
+      userPreferences: { ...userPreferences, touched: { ...many, age: true } },
+      dogs: [{ ...dogs[0], location: { ...many, distanceMi: 3 } }, ...dogs.slice(1)],
+    }));
+
+    expect(response.status).toBe(200);
+    const [handedPrefs, handedDogs] = mocks.matchingCalls[0] as [any, any[]];
+    expect(handedPrefs.touched).toEqual({ age: true });
+    expect(handedDogs[0].location).toEqual({ distanceMi: 3 });
+  });
+
+  it('spends no budget when the preferences do not pass the older validation', async () => {
+    const response = await matchDogs(post('/api/match-dogs', { userPreferences: { ...userPreferences, age: ['ancient'] }, dogs }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.results.error).toBe('Matching failed');
+    expect(JSON.stringify(body)).not.toMatch(/ancient|invalid_enum|Expected/);
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+    expect(mocks.runTextResponse).not.toHaveBeenCalled();
+  });
+
+  it('spends no budget when no dog survives the filters', async () => {
+    const response = await matchDogs(post('/api/match-dogs', { userPreferences: { ...userPreferences, breedsExclude: ['Poodle', 'Beagle', 'Husky', 'Labrador', 'Mixed'] }, dogs: dogs.map((dog) => ({ ...dog, breeds: ['Poodle'] })) }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.results.allMatches).toHaveLength(0);
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
   });
 
   it('spends no budget when there are no dogs', async () => {
@@ -227,13 +326,27 @@ describe('POST /api/match-dogs', () => {
   });
 
   it('answers a failure with a fixed message, never the error text', async () => {
-    mocks.checkAiBudget.mockRejectedValue(new Error('invalid URL. Received: "store.internal.example:6379/secret-path"'));
+    mocks.afterMatchingError = new Error('invalid URL. Received: "store.internal.example:6379/secret-path"');
 
     const { response, body } = await run();
 
     expect(response.status).toBe(500);
     expect(body.error).toBe('Dog matching failed');
     expect(JSON.stringify(body)).not.toMatch(/store\.internal|secret-path|Received/);
+  });
+
+  it('puts a fixed message, never the error text, in the results when matching itself fails', async () => {
+    mocks.checkAiBudget.mockRejectedValue(new Error('provider said: key sk-live-abc123 rejected'));
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args) => { logged.push(args.map(String).join(' ')); });
+
+    const { response, body } = await run();
+    spy.mockRestore();
+
+    expect(response.status).toBe(200);
+    expect(body.results.error).toBe('Matching failed');
+    expect(JSON.stringify(body)).not.toMatch(/sk-live|provider said/);
+    expect(logged.join('\n')).not.toMatch(/sk-live|provider said/);
   });
 
   it('accepts a list at the cap', async () => {
@@ -300,6 +413,38 @@ describe('POST /api/normalize-guidance', () => {
     expect(mocks.checkAiBudget).not.toHaveBeenCalled();
   });
 
+  it('answers a provider failure with fixed text, never the provider message', async () => {
+    mocks.runResponse.mockRejectedValue(new Error('401 Incorrect API key provided: sk-live-abc123'));
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args) => { logged.push(args.map(String).join(' ')); });
+
+    const { response, body } = await run('a calm dog please');
+    spy.mockRestore();
+
+    expect(response.status).toBe(500);
+    expect(body).toEqual({ error: 'normalize-guidance failed' });
+    expect(logged.join('\n')).not.toMatch(/sk-live|API key/);
+  });
+
+  it('answers a body that is not JSON with 400 and no parser text', async () => {
+    const request = new NextRequest('https://example.test/api/normalize-guidance', { method: 'POST', body: '{"guidance": oops' });
+
+    const response = await normalizeGuidance(request);
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({ error: 'Invalid request' });
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+  });
+
+  it('answers a null body with an empty answer, not an error', async () => {
+    const response = await normalizeGuidance(post('/api/normalize-guidance', null));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({});
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+  });
+
   it('accepts text at the cap', async () => {
     await run('x'.repeat(2000));
     expect(mocks.runResponse).toHaveBeenCalledTimes(1);
@@ -333,6 +478,17 @@ describe('GET /api/dogs', () => {
     expect(mocks.checkAiBudget.mock.calls[0][1]).toBe('dog-traits');
     expect(mocks.inferTraitsFromText).toHaveBeenCalledTimes(2);
     expect(mocks.storeInferredTraits).toHaveBeenCalledTimes(2);
+  });
+
+  it('spends no dog-traits budget when there is no AI provider to call', async () => {
+    mocks.configured = false;
+
+    const response = await search();
+    await settle();
+
+    expect(response.status).toBe(200);
+    expect(mocks.checkAiBudget).not.toHaveBeenCalled();
+    expect(mocks.inferTraitsFromText).not.toHaveBeenCalled();
   });
 
   it.each(DENIALS)('still returns the dogs with 200, and infers nothing, when the budget says %s', async (reason) => {

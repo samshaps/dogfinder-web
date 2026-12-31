@@ -111,6 +111,16 @@ describe('visitorKey', () => {
     }
   });
 
+  it('reads "[address]:port" as the address', () => {
+    expect(visitorKey('[2001:db8:abcd:12::1]:443')).toBe('2001:db8:abcd:12::/64');
+    expect(visitorKey('[2001:db8:abcd:12::1]:8080')).toBe(visitorKey('[2001:db8:abcd:12::1]:9090'));
+  });
+
+  it('never returns a key longer than 64 characters', () => {
+    expect(visitorKey('x'.repeat(5000)).length).toBeLessThanOrEqual(64);
+    expect(visitorKey(`${'a:'.repeat(3000)}b`).length).toBeLessThanOrEqual(64);
+  });
+
   it('keeps different /64 blocks apart', () => {
     expect(visitorKey('2001:db8:abcd:13::1')).not.toBe(visitorKey('2001:db8:abcd:12::1'));
     expect(visitorKey('::1')).toBe('0:0:0:0::/64');

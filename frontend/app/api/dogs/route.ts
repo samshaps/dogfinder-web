@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { inferDogTraitsBatch } from '@/lib/inference/trait-inference';
 import { checkAiBudget } from '@/lib/api/ai-budget';
+import { isOpenAIConfigured } from '@/lib/openai-client';
 import { storeInferredTraits, getInferredTraits } from '@/lib/inference/trait-storage';
 import { Dog as SchemaDog } from '@/lib/schemas';
 import { getActiveDogProvider, type SearchDogsParams } from '@/lib/dogProviders';
@@ -136,6 +137,8 @@ export async function GET(request: NextRequest) {
               }
             }
             
+            // No provider, no AI call, so nothing to spend.
+            if (!isOpenAIConfigured()) dogsNeedingInference.length = 0;
             const budget = dogsNeedingInference.length > 0
               ? await checkAiBudget(request, 'dog-traits')
               : { allowed: false, reason: 'ok' as const };
