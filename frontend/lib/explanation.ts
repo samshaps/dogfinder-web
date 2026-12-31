@@ -336,7 +336,9 @@ export async function generateTop3Reasoning(
       // eslint-disable-next-line no-console
       console.log('[reasoning] TOP150 final (ai=true):', primaryFinal);
     }
-    return { primary: primaryFinal, additional: [], concerns: [] };
+    const written = { primary: primaryFinal, additional: [], concerns: [] };
+    aiWritten.add(written);
+    return written;
   } catch (error) {
     console.warn('AI reasoning failed, using fallback:', error);
   }
@@ -572,4 +574,12 @@ export function sanitizeNoPreferenceClaims(text: string): string {
   // Clean up spaces and dangling punctuation
   s = s.replace(/\s{2,}/g, ' ').replace(/^,\s*/g, '').replace(/\s*,\s*,/g, ', ').trim();
   return s;
+}
+
+// Results whose text the AI wrote, as opposed to a line built without it.
+const aiWritten = new WeakSet<object>();
+
+/** True only for a result of generateTop3Reasoning whose text was written by the AI. */
+export function wasWrittenByAi(result: object): boolean {
+  return aiWritten.has(result);
 }

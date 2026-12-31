@@ -16,7 +16,7 @@ import { signUnsubToken } from '@/lib/tokens';
 import { getSupabaseClient } from '@/lib/supabase-auth';
 import { appConfig } from '@/lib/config';
 import { getDogPronouns, normalizeDogGender, applyDogPronouns } from '@/lib/utils/pronouns';
-import { generateTop3Reasoning } from '@/lib/explanation';
+import { generateTop3Reasoning, wasWrittenByAi } from '@/lib/explanation';
 import { normalizeUserPreferences } from '@/lib/normalization';
 import type { Dog as SchemaDog, DogAnalysis, UserPreferences } from '@/lib/schemas';
 
@@ -244,7 +244,9 @@ export async function fetchAIReasoningForDogs(
           name: dog.name || 'Unknown',
           breeds: Array.isArray(dog.breeds) ? dog.breeds : [],
           age: String(dog.age || 'unknown').toLowerCase(),
-          size: String(dog.size || 'medium').toLowerCase(),
+          // No size on record stays empty: a guessed size would be matched against the
+          // subscriber's size preference and described to them as fact.
+          size: String(dog.size || '').toLowerCase(),
           energy: String(dog.energy || 'medium').toLowerCase(),
           temperament: Array.isArray(dog.tags) ? dog.tags : [],
           location: { distanceMi: dog.location?.distanceMi },
@@ -266,7 +268,10 @@ export async function fetchAIReasoningForDogs(
         };
 
         const result = await generateTop3Reasoning(schemaDog, analysis, effectivePrefs);
-        const reason = result.primary || '';
+        // Only a reason the AI wrote goes in the email. The line built without it is made
+        // for the site, where the dog has been scored; here it has not, so the email
+        // leaves the "Why ... fits" box out instead.
+        const reason = wasWrittenByAi(result) ? result.primary || '' : '';
 
         if (!reason) {
           console.warn(`⚠️ Empty AI reasoning for dog ${dogId} (${dog.name})`);
