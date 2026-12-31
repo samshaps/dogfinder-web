@@ -16,6 +16,28 @@ Format:
 
 ---
 
+## 2026-12-31 — PR #8 held for changes after independent review
+- Decided by: CEO
+- Decision: PR #8 (email alert job fix) does not go to `staging` until two
+  review findings are fixed: the in-app test email now takes an untested
+  real-data path and renders badly, and the dead-link wording can print the
+  placeholder "Unknown Shelter". The test email is to stay on sample data
+  unless the CTO makes a case otherwise.
+- Why: an independent reviewer confirmed both root causes and the tests, and
+  found these two regressions by reading and rendering the email code.
+
+## 2026-12-31 — Three alert-job faults must be fixed before promotion to `main`
+- Decided by: CEO
+- Decision: before `staging` is promoted, the alert job must respect the
+  weekly cadence, check the subscriber is on Pro at send time, and handle a
+  failed "last sent" update so the same dogs are not sent twice.
+- Why: found in the same review. They are not new, but merging switches the
+  daily email back on after months, and the settings screen promises weekly
+  subscribers a Monday email. With one subscriber the harm today is small; in
+  a showcase, an alert that ignores its own settings is not.
+- Held for the CPO: the dead-link card's button leads to a results page with
+  no search, and the link check may mark working shelter links as dead.
+
 ## 2026-12-31 — CTO proposals for the rest of T2
 - Decided by: CEO
 - Decision: TLS verification accepted. Failure alerting accepted for the
