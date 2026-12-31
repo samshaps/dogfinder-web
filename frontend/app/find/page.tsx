@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { applyFindPrefill, readFindPrefill } from '@/lib/find-prefill';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { Search, MapPin, Ruler, X, Info, Save, Check, AlertTriangle } from 'lucide-react';
@@ -185,6 +186,9 @@ export default function FindPage() {
                   breedsExclude: (preferences.exclude_breeds?.length || 0) > 0,
                 }
               });
+              // Saved preferences replace the form; put a linked ZIP code or breed back on top.
+              const prefill = readFindPrefill(window.location.search);
+              setFormData((prev) => applyFindPrefill(prev, prefill));
               console.log('✅ Loaded saved preferences and updated form data');
             } else {
               console.log('ℹ️ No preferences found in response');
@@ -205,6 +209,15 @@ export default function FindPage() {
 
     loadPlanAndPreferences();
   }, [user, pathname]);
+
+  // A link from an /adopt page can carry a ZIP code or a breed (see findHref in
+  // lib/seo/site.ts). Read from the address bar inside an effect, not with
+  // useSearchParams(), which would keep this page out of the server HTML.
+  useEffect(() => {
+    const prefill = readFindPrefill(window.location.search);
+    if (!prefill.zip && !prefill.breed) return;
+    setFormData((prev) => applyFindPrefill(prev, prefill));
+  }, []);
 
   const ageOptions = [
     { value: 'baby', label: 'Baby', description: '0–6 months' },

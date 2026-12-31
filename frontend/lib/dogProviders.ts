@@ -19,6 +19,22 @@ export interface SearchDogsParams {
   sort?: 'freshness' | 'distance' | 'age' | 'size';
   page?: number;
   limit?: number;
+  /**
+   * Substring matched against the provider's primary breed label (server-side filter).
+   * Used by the /adopt pages; the interactive search filters breeds itself.
+   */
+  breedKeyword?: string;
+  /**
+   * Lets the provider request take part in Next.js data caching (no `cache: 'no-store'`),
+   * so pages that are regenerated on a timer can call it. The interactive routes leave
+   * this unset and always fetch fresh listings.
+   */
+  allowCaching?: boolean;
+  /**
+   * Skips the request to each dog's listing address. The /adopt pages set this so that
+   * rendering a page never sends requests to shelters' own websites.
+   */
+  skipLinkChecks?: boolean;
 }
 
 export interface DogsPage {
@@ -421,6 +437,14 @@ export class RescueGroupsDogProvider implements DogProvider {
       }
     }
 
+    if (params.breedKeyword && params.breedKeyword.trim()) {
+      filters.push({
+        fieldName: 'animals.breedPrimary',
+        operation: 'contains',
+        criteria: params.breedKeyword.trim(),
+      });
+    }
+
     const body: any = {
       data: {
         page: { limit, current: page },
@@ -464,7 +488,7 @@ export class RescueGroupsDogProvider implements DogProvider {
         Authorization: apiKey,
       },
       body: JSON.stringify(body),
-      cache: 'no-store',
+      ...(params.allowCaching ? {} : { cache: 'no-store' as const }),
       signal: controller.signal,
     }).finally(() => clearTimeout(timeoutId));
 
@@ -526,7 +550,7 @@ export class RescueGroupsDogProvider implements DogProvider {
     // Only RescueGroups has the broken-link problem — Petfinder is not validated.
     const validationResults = await Promise.allSettled(
       mapped.map(async (dog): Promise<Dog> => {
-        if (!dog.url) return dog;
+        if (!dog.url || params.skipLinkChecks) return dog;
         const valid = await validateUrl(dog.url);
         if (valid) return dog;
         const shelterName =

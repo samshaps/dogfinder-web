@@ -37,6 +37,31 @@ export function isIndexable(): boolean {
   return process.env.VERCEL_ENV === 'production';
 }
 
+/** Listings on the /adopt pages are fetched from the provider at most once a day per page. */
+export const ADOPT_LISTINGS_REVALIDATE_SECONDS = 60 * 60 * 24;
+
+/** How many dogs an /adopt page shows. */
+export const ADOPT_PAGE_DOG_LIMIT = 24;
+
+/** Search radius for city pages, in miles. */
+export const ADOPT_PAGE_RADIUS_MILES = 50;
+
+/**
+ * Breed-in-a-city pages (/adopt/<breed>/<city>) are held back. While this is
+ * false they answer 404 before any call to the listings provider, so the
+ * 5,040 possible addresses cannot be used to multiply provider calls.
+ */
+export const BREED_CITY_PAGES_OPEN = false;
+
+/** The search form with a ZIP code or breed already filled in. */
+export function findHref(prefill: { zip?: string; breed?: string } = {}): string {
+  const params = new URLSearchParams();
+  if (prefill.zip) params.set('zip', prefill.zip);
+  if (prefill.breed) params.set('breed', prefill.breed);
+  const query = params.toString();
+  return query ? `/find?${query}` : '/find';
+}
+
 /** The public pages: the ones in the sitemap, each with its own title and description. */
 export const PUBLIC_PAGES = {
   home: {
