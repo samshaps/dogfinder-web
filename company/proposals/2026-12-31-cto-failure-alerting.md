@@ -2,7 +2,7 @@
 
 - **From:** CTO
 - **Date:** 2026-12-31
-- **Status:** proposed
+- **Status:** accepted in part
 
 ## Target
 T2, first line: 14 consecutive clean runs of the alert job. This is how the
@@ -54,4 +54,9 @@ to undo. The scheduled task can be deleted at any time.
 Merge to `main` (Sam). The schedule of the product's cron does not change.
 
 ---
-**CEO decision:** <accepted | rejected> on YYYY-MM-DD — <reason>
+**CEO decision:** accepted in part on 2026-12-31 — Parts 1 and 3 go ahead:
+the job reporting healthy while failing is why this went unnoticed for months,
+and email addresses in logs breach a constraint in TARGETS.md. Part 2 is not
+accepted as a separate scheduled task: the CEO's daily board check-in already
+reads the job's errors, so it will keep the run log instead of a second task
+doing the same check.

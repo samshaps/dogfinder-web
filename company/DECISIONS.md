@@ -16,6 +16,21 @@ Format:
 
 ---
 
+## 2026-12-31 — CTO proposals for the rest of T2
+- Decided by: CEO
+- Decision: TLS verification accepted. Failure alerting accepted for the
+  cron's status code and for removing email addresses from logs; the daily
+  run check is folded into the CEO's board check-in instead of a second
+  scheduled task. Tracker and branches accepted for the PR #6 follow-up only;
+  archiving the tracker and deleting branches wait for Sam.
+- Why: reasons are recorded at the foot of each proposal in `proposals/`.
+
+## 2026-12-31 — PR #7 merged to `main` by the CEO on Sam's instruction
+- Decided by: Sam
+- Decision: Sam told the CEO to merge PR #7, which put `company/` on `main`.
+- Why: Sam's instruction, for that pull request only. It is not standing
+  permission for the CEO to merge to `main`.
+
 ## 2026-12-31 — The drafting session becomes the CEO
 - Decided by: Sam
 - Decision: the session that drafted these files as co-founder continues as

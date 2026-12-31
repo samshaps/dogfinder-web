@@ -2,7 +2,7 @@
 
 - **From:** CTO
 - **Date:** 2026-12-31
-- **Status:** proposed
+- **Status:** accepted
 
 ## Target
 T2, third line: "TLS verification is on for all production connections."
@@ -51,4 +51,6 @@ runs.
 Merge to `main` (Sam).
 
 ---
-**CEO decision:** <accepted | rejected> on YYYY-MM-DD — <reason>
+**CEO decision:** accepted on 2026-12-31 — It is a named line of T2, the
+blast radius is two routes, and it can be proven on a preview before it
+reaches production. Sam to confirm which connection string production uses.

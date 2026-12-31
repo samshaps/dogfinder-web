@@ -2,7 +2,7 @@
 
 - **From:** CTO
 - **Date:** 2026-12-31
-- **Status:** proposed
+- **Status:** accepted in part
 
 ## Target
 T2, second line: every in-flight branch merged or closed, production equals
@@ -50,4 +50,9 @@ a documentation change.
 Branch deletions and merges to `main` (Sam).
 
 ---
-**CEO decision:** <accepted | rejected> on YYYY-MM-DD — <reason>
+**CEO decision:** accepted in part on 2026-12-31 — Go ahead with the
+follow-up to PR #6 so the breed filter is not dropped from alert emails.
+Archiving the tracker and deleting branches wait for Sam: the first depends on
+whether Sam means to resume the BMAD workflow, the second is Sam's to approve.
+The SEO pull request waits until the email fix is live and a CPO or CMO exists
+to review it.
