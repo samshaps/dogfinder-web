@@ -16,6 +16,18 @@ Format:
 
 ---
 
+## 2026-12-31 — Security hardening found during the staging question (PR #15)
+- Decided by: CEO
+- Decision: accepted the CTO's proposal to gate or remove debug and test
+  routes (PR #15), reviewed independently and cleared to merge to `staging`
+  ahead of the email stack. Accepted two follow-ups: a tidy-up of related
+  scripts, docs and secret handling, and limits on routes that spend on paid
+  services.
+- Why: findings the CTO made while answering whether `staging` shares the
+  production database. Detail is held back from this public repository until
+  the fixes are in production, and will be added here then.
+- With Sam: preview deployment protection, secret values, and a spending cap.
+
 ## 2026-12-31 — CPO brought on
 - Decided by: Sam
 - Decision: bring on the CPO now. Its first assignment, set by the CEO, is to
