@@ -215,4 +215,35 @@ describe('alert email: dates, links and images', () => {
       expect(sent.html).toMatch(/<img src="https:\/\/cdn\.example\.org\/biscuit\.jpg"/);
     });
   });
+
+  describe('addresses from a listing', () => {
+    it.each([
+      ['javascript:', 'javascript:alert(1)'],
+      ['data:', 'data:text/html,hello'],
+      ['ftp:', 'ftp://files.example.org/biscuit'],
+    ])('does not use a %s address as the listing link', async (_name, url) => {
+      const sent = await render(templateData([match({ url })]));
+
+      expect(sent.html).not.toContain(url.split(':')[0] + ':' + url.split(':')[1].slice(0, 5));
+      expect(sent.html).toContain('See your matches on DogYenta');
+      expect(sent.html).not.toContain("View Biscuit's Profile");
+    });
+
+    it.each([
+      ['javascript:', 'javascript:alert(1)'],
+      ['data:', 'data:image/svg+xml,hello'],
+    ])('does not use a %s address as the photo', async (_name, photo) => {
+      const sent = await render(templateData([match({ photos: [photo] })]));
+
+      expect(sent.html).not.toContain('<img src');
+      expect(sent.html).toContain('Biscuit');
+    });
+
+    it('escapes an address before it goes into an attribute', async () => {
+      const sent = await render(templateData([match({ url: 'https://happytails.example.org/dogs/1?a=1&b=2', photos: ['https://cdn.example.org/p.jpg?w=1&h=2'] })]));
+
+      expect(sent.html).toContain('<img src="https://cdn.example.org/p.jpg?w=1&amp;h=2"');
+      expect(sent.html).toMatch(/href="https:\/\/happytails\.example\.org\/dogs\/1\?a=1&amp;b=2&amp;utm_source=email/);
+    });
+  });
 });

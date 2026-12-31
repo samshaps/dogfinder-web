@@ -185,6 +185,29 @@ describe('alert job: excluded breeds', () => {
     }
   });
 
+  it('treats an exclusion stored as a single string as a list of one', async () => {
+    storedPreferences = { exclude_breeds: 'Husky', include_breeds: 'Beagle', age_preferences: 'adult' };
+
+    const { response, body } = await run();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ sent: 1, errors: 0 });
+    expect(sent().html).not.toContain('Tank');
+    expect(sent().html).not.toContain('Juno');
+    expect(sent().html).toContain('<strong>Exclude breeds:</strong> Husky');
+    expect(sent().html).toContain('<strong>Include breeds:</strong> Beagle');
+    expect(sent().html).toContain('<strong>Ages:</strong> adult');
+    for (const link of resultsLinks(sent())) expect(link.searchParams.get('excludeBreeds')).toBe('Husky');
+  });
+
+  it('prints a preference with markup in it as text', async () => {
+    storedPreferences = { exclude_breeds: ['<b>Husky</b> & friends'] };
+
+    await run();
+
+    expect(sent().html).toContain('<strong>Exclude breeds:</strong> &lt;b&gt;Husky&lt;/b&gt; &amp; friends');
+  });
+
   it('excludes exactly the dogs the site excludes', () => {
     const cases = [['Husky'], ['husky mix'], ['Lab'], ['pit bull'], ['Doodle'], ['Beagle', 'Labrador Retriever']];
     const mixed = [...DOGS, dog(5, 'Rosie', ['Pit Bull Terrier']), dog(6, 'Teddy', ['Goldendoodle']), dog(7, 'Ace', ['Terrier'], { tags: ['husky'] }), dog(8, 'Pip', ['Terrier'], { description: 'Labrador Retriever' })];
