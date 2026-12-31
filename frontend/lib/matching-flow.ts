@@ -110,7 +110,8 @@ export async function processDogMatching(
         return {
           ...analysis,
           reasons: {
-            primary150: `${dog.name} is a great match based on your preferences.`
+            // Says only what is true when no reason could be written at all.
+            primary150: `${dog.name} is one of your top matches.`
           }
         };
       }

@@ -341,7 +341,9 @@ function generateFallbackTop3Reasoning(
   let primary: string;
   if (hasPrefs && matchedPrefs.length > 0) {
     // Only cite actual matched preferences
-    primary = `${matchedPrefs.join(' and ')} make this a great match for you.`;
+    // Matched preferences are lower-case phrases ("adult age"); the sentence starts with one.
+    const cited = matchedPrefs.join(' and ');
+    primary = `${cited.charAt(0).toUpperCase()}${cited.slice(1)} make this a great match for you.`;
   } else if (hasPrefs) {
     // User has preferences but no matches - focus on dog traits
     const dogTrait = fp.dogTraits.find(t => t.endsWith(' energy') || ['small','medium','large','xl'].includes(t) || t === 'quiet' || t.includes('friendly')) || '';
