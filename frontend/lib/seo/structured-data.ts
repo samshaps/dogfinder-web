@@ -1,4 +1,5 @@
 import type { Dog } from '@/lib/api';
+import { httpUrl } from './safe-url';
 import { getSiteUrl, SITE_NAME } from './site';
 
 /**
@@ -51,8 +52,8 @@ export function collectionPageJsonLd(opts: {
           description: [dog.breeds.join(' / '), dog.age, dog.size, dog.gender]
             .filter(Boolean)
             .join(' · '),
-          ...(dog.photos[0] ? { image: dog.photos[0] } : {}),
-          ...(dog.url ? { url: dog.url } : {}),
+          ...(httpUrl(dog.photos?.[0]) ? { image: httpUrl(dog.photos[0]) } : {}),
+          ...(httpUrl(dog.url) ? { url: httpUrl(dog.url) } : {}),
         },
       })),
     },
@@ -74,4 +75,12 @@ export function faqJsonLd(faqs: Faq[]) {
       acceptedAnswer: { '@type': 'Answer', text: f.answer },
     })),
   };
+}
+
+/**
+ * Structured data as text for a script tag. Every "<" is written as \u003c, so
+ * text from a listing can never close the tag or open another.
+ */
+export function serializeJsonLd(item: object): string {
+  return JSON.stringify(item).replace(/</g, '\\u003c');
 }

@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { getBreedBySlug, getPopularBreeds } from '@/lib/seo/breeds';
 import { getCityBySlug, getMajorCities, cityLabel } from '@/lib/seo/cities';
 import { getAdoptListings } from '@/lib/seo/listings';
-import { ADOPT_PAGE_RADIUS_MILES, BREED_CITY_PAGES_OPEN, findHref, getSiteUrl } from '@/lib/seo/site';
+import { ADOPT_PAGE_RADIUS_MILES, BREED_CITY_PAGES_OPEN, adoptPageMetadata, findHref, isIndexable } from '@/lib/seo/site';
 import { breadcrumbJsonLd, collectionPageJsonLd, faqJsonLd } from '@/lib/seo/structured-data';
 import { breedFaqs } from '@/lib/seo/adopt-content';
 import JsonLd from '@/components/adopt/JsonLd';
@@ -33,17 +33,15 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   // Held back: no provider call is made for these addresses while they are closed.
   if (!BREED_CITY_PAGES_OPEN || !breed || !city) return { robots: { index: false, follow: false } };
   const listings = await getAdoptListings(breed, city);
-  const title = `${breed.plural} for Adoption in ${cityLabel(city)}`;
-  const description = `Adoptable ${breed.plural} within ${ADOPT_PAGE_RADIUS_MILES} miles of ${city.city}, ${city.stateName}, from local shelters and rescue groups. Updated daily, with free matching.`;
-  const url = `${getSiteUrl()}/adopt/${breed.slug}/${city.slug}`;
   return {
-    title,
-    description,
-    alternates: { canonical: url },
-    openGraph: { type: 'website', url, title: `${title} | DogYenta`, description },
-    twitter: { card: 'summary_large_image', title: `${title} | DogYenta`, description },
+    ...adoptPageMetadata({
+      title: `${breed.plural} for Adoption in ${cityLabel(city)}`,
+      description: `Adoptable ${breed.plural} within ${ADOPT_PAGE_RADIUS_MILES} miles of ${city.city}, ${city.stateName}, from local shelters and rescue groups. Updated daily, with free matching.`,
+      path: `/adopt/${breed.slug}/${city.slug}`,
+      state: listings.ok && !listings.couldNotNarrow ? 'listed' : 'failed',
+    }),
     // These pages stay out of the index until the board opens them.
-    robots: { index: false, follow: true },
+    robots: { index: false, follow: isIndexable() },
   };
 }
 
@@ -101,11 +99,7 @@ export default async function BreedCityPage({ params }: { params: Promise<Params
           <h2 id="listings-heading" className="text-2xl font-bold text-slate-900">
             Adoptable {breed.plural} near {city.city}
           </h2>
-          {listings.ok && listings.total > 0 && (
-            <p className="caption">
-              Showing {listings.dogs.length} of {listings.total.toLocaleString()} listed
-            </p>
-          )}
+          {listings.ok && listings.dogs.length > 0 && <p className="caption">Showing {listings.dogs.length}</p>}
         </div>
         <AdoptDogGrid
           listings={listings}

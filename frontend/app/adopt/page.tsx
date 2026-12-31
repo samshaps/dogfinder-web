@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { BREEDS } from '@/lib/seo/breeds';
 import { breedTileCaption } from '@/lib/seo/adopt-content';
 import { CITIES } from '@/lib/seo/cities';
-import { getSiteUrl } from '@/lib/seo/site';
+import { adoptPageMetadata } from '@/lib/seo/site';
 import { breadcrumbJsonLd } from '@/lib/seo/structured-data';
 import JsonLd from '@/components/adopt/JsonLd';
 import AdoptCta from '@/components/adopt/AdoptCta';
@@ -14,18 +14,7 @@ const TITLE = 'Adopt a Rescue Dog by Breed or City';
 const DESCRIPTION =
   'Browse adoptable rescue dogs by breed and by city across the United States, from shelter and rescue group listings updated daily. Free matching ranks dogs against your lifestyle.';
 
-export const metadata: Metadata = {
-  title: TITLE,
-  description: DESCRIPTION,
-  alternates: { canonical: `${getSiteUrl()}/adopt` },
-  openGraph: {
-    type: 'website',
-    url: `${getSiteUrl()}/adopt`,
-    title: `${TITLE} | DogYenta`,
-    description: DESCRIPTION,
-  },
-  twitter: { card: 'summary_large_image', title: `${TITLE} | DogYenta`, description: DESCRIPTION },
-};
+export const metadata: Metadata = adoptPageMetadata({ title: TITLE, description: DESCRIPTION, path: '/adopt' });
 
 export default function AdoptHubPage() {
   const breeds = [...BREEDS].sort((a, b) => a.name.localeCompare(b.name));

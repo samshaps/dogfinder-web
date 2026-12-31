@@ -3,8 +3,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getPopularBreeds } from '@/lib/seo/breeds';
 import { CITIES, getCityBySlug, cityLabel } from '@/lib/seo/cities';
-import { getAdoptListings } from '@/lib/seo/listings';
-import { ADOPT_PAGE_RADIUS_MILES, findHref, getSiteUrl } from '@/lib/seo/site';
+import { cityPageState, getAdoptListings } from '@/lib/seo/listings';
+import { ADOPT_PAGE_RADIUS_MILES, adoptPageMetadata, findHref } from '@/lib/seo/site';
 import { breadcrumbJsonLd, collectionPageJsonLd, faqJsonLd } from '@/lib/seo/structured-data';
 import { cityFaqs } from '@/lib/seo/adopt-content';
 import JsonLd from '@/components/adopt/JsonLd';
@@ -19,6 +19,8 @@ import LinkChips from '@/components/adopt/LinkChips';
 // Next.js needs a literal here.
 export const revalidate = 3600;
 export const dynamicParams = true;
+// Room to build and store the "couldn't load" page when the provider is slow (it is cut off after 8 seconds).
+export const maxDuration = 30;
 
 export function generateStaticParams() {
   return [];
@@ -31,18 +33,13 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   const city = getCityBySlug(slug);
   if (!city) return {};
   const listings = await getAdoptListings(undefined, city);
-  const title = `Dogs for Adoption in ${cityLabel(city)}`;
-  const description = `Browse adoptable dogs from shelters and rescue groups within ${ADOPT_PAGE_RADIUS_MILES} miles of ${city.city}, ${city.stateName}. Updated daily, with free matching to rank them against your lifestyle.`;
-  const url = `${getSiteUrl()}/adopt/near/${city.slug}`;
-  return {
-    title,
-    description,
-    alternates: { canonical: url },
-    openGraph: { type: 'website', url, title: `${title} | DogYenta`, description },
-    twitter: { card: 'summary_large_image', title: `${title} | DogYenta`, description },
+  return adoptPageMetadata({
+    title: `Dogs for Adoption in ${cityLabel(city)}`,
+    description: `Browse adoptable dogs from shelters and rescue groups within ${ADOPT_PAGE_RADIUS_MILES} miles of ${city.city}, ${city.stateName}. Updated daily, with free matching to rank them against your lifestyle.`,
+    path: `/adopt/near/${city.slug}`,
     // Kept out of the index when listings could not be loaded, or when there are none to show.
-    robots: !listings.ok || listings.dogs.length === 0 ? { index: false, follow: true } : undefined,
-  };
+    state: cityPageState(listings),
+  });
 }
 
 export default async function CityPage({ params }: { params: Promise<Params> }) {
@@ -95,7 +92,7 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
           <h2 id="listings-heading" className="text-2xl font-bold text-slate-900">
             Adoptable dogs near {city.city}
           </h2>
-          {listings.ok && listings.total > 0 && (
+          {listings.ok && listings.total !== null && listings.dogs.length > 0 && (
             <p className="caption">
               Showing {listings.dogs.length} of {listings.total.toLocaleString()} listed
             </p>

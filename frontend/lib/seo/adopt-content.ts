@@ -67,7 +67,7 @@ export function cityFaqs(city: CityEntry): Faq[] {
   return [
     {
       question: `Where can I adopt a dog in ${city.city}, ${city.state}?`,
-      answer: `This page lists dogs posted by shelters and rescue groups within about 50 miles of ${city.city}. Most cards link to the organization that has the dog; where no working link is available, contact the organization named on the card. For a ranked shortlist, try DogYenta's free matching.`,
+      answer: `This page lists dogs posted by shelters and rescue groups within about 50 miles of ${city.city}. Most cards link to the organization that has the dog; where a card has no link, contact the organization named on the card. For a ranked shortlist, try DogYenta's free matching.`,
     },
     {
       question: `How often are ${city.city} dog listings updated?`,

@@ -1,3 +1,5 @@
+import { serializeJsonLd } from '@/lib/seo/structured-data';
+
 /**
  * Renders one or more JSON-LD objects. Serialized with `<` escaped so listing
  * text can never close the script tag.
@@ -10,7 +12,7 @@ export default function JsonLd({ data }: { data: object | object[] }) {
         <script
           key={i}
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(item).replace(/</g, '\\u003c') }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(item) }}
         />
       ))}
     </>

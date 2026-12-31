@@ -6,11 +6,14 @@ export default function AdoptDogGrid({
   listings,
   emptyHeading,
   emptyBody,
+  unnarrowedHeading = 'We couldn\u2019t narrow the listings for this page just now.',
   findHref = '/find',
 }: {
   listings: AdoptListings;
   emptyHeading: string;
   emptyBody: string;
+  /** Shown when the provider returned dogs and none matched the page. */
+  unnarrowedHeading?: string;
   /** The search form's address, with a ZIP code or breed filled in where the page has one. */
   findHref?: string;
 }) {
@@ -22,6 +25,21 @@ export default function AdoptDogGrid({
           Please try again in a few minutes, or{' '}
           <Link href={findHref} className="text-primary underline underline-offset-2">
             run a search
+          </Link>{' '}
+          to see dogs near you.
+        </p>
+      </div>
+    );
+  }
+
+  if (listings.couldNotNarrow) {
+    // Dogs came back but none matched this page, so it cannot say that none are listed.
+    return (
+      <div className="card p-6 text-center">
+        <p className="text-slate-700 font-medium">{unnarrowedHeading}</p>
+        <p className="body-text mt-1">
+          <Link href={findHref} className="text-primary underline underline-offset-2">
+            Run a search
           </Link>{' '}
           to see dogs near you.
         </p>

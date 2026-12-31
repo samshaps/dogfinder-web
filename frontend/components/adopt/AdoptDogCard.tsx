@@ -1,6 +1,7 @@
 import Image from 'next/image';
 import { ExternalLink, MapPin } from 'lucide-react';
 import type { Dog } from '@/lib/api';
+import { httpUrl } from '@/lib/seo/safe-url';
 
 function titleCase(value: string): string {
   if (!value) return '';
@@ -11,7 +12,9 @@ function titleCase(value: string): string {
 }
 
 export default function AdoptDogCard({ dog }: { dog: Dog }) {
-  const photo = dog.photos[0];
+  // Only full http(s) addresses are used for the photo and the link.
+  const photo = httpUrl(dog.photos?.[0]);
+  const link = httpUrl(dog.url);
   const facts = [titleCase(dog.age), titleCase(dog.size), dog.gender !== 'Unknown' ? dog.gender : '']
     .filter(Boolean)
     .join(' · ');
@@ -49,9 +52,9 @@ export default function AdoptDogCard({ dog }: { dog: Dog }) {
           </p>
         )}
         <div className="mt-auto pt-2">
-          {dog.url ? (
+          {link ? (
             <a
-              href={dog.url}
+              href={link}
               target="_blank"
               rel="noopener noreferrer nofollow"
               className="btn-ghost-sm w-full"

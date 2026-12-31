@@ -837,7 +837,7 @@ export const BREEDS: BreedEntry[] = [
     summary:
       'Shar-Peis are calm, independent, and quietly devoted to their families. Their wrinkles and hippo face make them unmistakable, and they tend to be reserved with strangers.',
     goodFor: ['Calm households', 'Adults and older kids', 'People who want a quiet dog'],
-    considerations: ['Skin and eye issues require attention', 'Can be aloof with strangers', 'Needs early socialization'],
+    considerations: ['Eye issues require attention', 'Can be aloof with strangers', 'Needs early socialization'],
     source: ['https://www.akc.org/dog-breeds/chinese-shar-pei/'],
     popular: false,
   },

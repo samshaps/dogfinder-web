@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { CITIES } from '@/lib/seo/cities';
-import { getSiteUrl } from '@/lib/seo/site';
+import { adoptPageMetadata } from '@/lib/seo/site';
 import { breadcrumbJsonLd } from '@/lib/seo/structured-data';
 import JsonLd from '@/components/adopt/JsonLd';
 
@@ -11,11 +11,7 @@ const TITLE = 'Dogs for Adoption by City';
 const DESCRIPTION =
   'Find adoptable rescue dogs in your city. Listings from shelters and rescue groups in cities across the US, updated daily.';
 
-export const metadata: Metadata = {
-  title: TITLE,
-  description: DESCRIPTION,
-  alternates: { canonical: `${getSiteUrl()}/adopt/near` },
-};
+export const metadata: Metadata = adoptPageMetadata({ title: TITLE, description: DESCRIPTION, path: '/adopt/near' });
 
 export default function NearIndexPage() {
   const byState = new Map<string, typeof CITIES>();

@@ -70,6 +70,24 @@ export const ADOPT_LISTINGS_REVALIDATE_SECONDS = 60 * 60 * 24;
 /** How many dogs an /adopt page shows. */
 export const ADOPT_PAGE_DOG_LIMIT = 24;
 
+/**
+ * How many dogs a breed page asks the provider for, in its one call. More than
+ * it shows, because the page drops dogs whose labels do not match the breed
+ * (a search for "Collie" also returns Border Collies). 50 is the provider's
+ * largest page.
+ */
+export const ADOPT_BREED_FETCH_LIMIT = 50;
+
+/**
+ * How long an /adopt page waits for the listings provider. Short, so that a
+ * provider that hangs still leaves time to build and store the "couldn't load"
+ * page instead of the request timing out with nothing stored.
+ */
+export const ADOPT_PROVIDER_TIMEOUT_MS = 8000;
+
+/** Search engines cut descriptions at about this many characters. */
+export const META_DESCRIPTION_MAX = 160;
+
 /** Search radius for city pages, in miles. */
 export const ADOPT_PAGE_RADIUS_MILES = 50;
 
@@ -144,5 +162,70 @@ export function publicPageMetadata(page: PublicPage): Metadata {
     title,
     description,
     alternates: { canonical: absoluteUrl(path) },
+  };
+}
+
+/**
+ * A description of at most META_DESCRIPTION_MAX characters: whole sentences
+ * where they fit, otherwise whole words and an ellipsis.
+ */
+export function capDescription(text: string, max: number = META_DESCRIPTION_MAX): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  // A sentence ends at ". " after a word of three or more lower-case letters, so "St. Louis" is not split.
+  const sentences = clean.split(/(?<=[a-z0-9)]{3}[.!?])\s+(?=[A-Z])/);
+  let kept = '';
+  for (const sentence of sentences) {
+    const next = kept ? `${kept} ${sentence}` : sentence;
+    if (next.length > max) break;
+    kept = next;
+  }
+  if (kept) return kept;
+  const cut = clean.slice(0, max - 1);
+  // Drop a word that the cut landed inside.
+  const whole = clean[max - 1] === ' ' || !cut.includes(' ') ? cut : cut.slice(0, cut.lastIndexOf(' '));
+  return `${whole.replace(/[,;:.\s]+$/, '')}…`;
+}
+
+/**
+ * What an /adopt page has to show:
+ *  - "listed": it has its listings (or, for a breed, the provider says there are none);
+ *  - "empty": a city page with no dogs to show;
+ *  - "failed": the listings could not be loaded, or could not be narrowed to the page.
+ */
+export type AdoptPageState = 'listed' | 'empty' | 'failed';
+
+/**
+ * The robots value for an /adopt page. A page's own value replaces the root
+ * layout's rather than adding to it, so the environment is decided here too:
+ * outside production nothing is indexed or followed; in production a page
+ * without its listings stays out of the index until it is rebuilt.
+ */
+export function adoptRobots(state: AdoptPageState): { index: boolean; follow: boolean } | undefined {
+  if (!isIndexable()) return { index: false, follow: false };
+  if (state !== 'listed') return { index: false, follow: true };
+  return undefined;
+}
+
+/** Title, description, canonical address and robots value for an /adopt page. */
+export function adoptPageMetadata(page: {
+  title: string;
+  description: string;
+  path: string;
+  state?: AdoptPageState;
+}): Metadata {
+  const state = page.state ?? 'listed';
+  const url = absoluteUrl(page.path);
+  const description = capDescription(page.description);
+  const robots = adoptRobots(state);
+  return {
+    title: page.title,
+    description,
+    // A page that failed to load its listings names no canonical address.
+    ...(state === 'failed' ? {} : { alternates: { canonical: url } }),
+    openGraph: { type: 'website', url, title: `${page.title} | ${SITE_NAME}`, description },
+    twitter: { card: 'summary_large_image', title: `${page.title} | ${SITE_NAME}`, description },
+    // Left out, not set to undefined, when there is nothing to say: an explicit value replaces the layout's.
+    ...(robots ? { robots } : {}),
   };
 }

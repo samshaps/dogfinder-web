@@ -8,8 +8,8 @@ import {
   getBreedBySlug,
   getPopularBreeds,
 } from '@/lib/seo/breeds';
-import { getAdoptListings } from '@/lib/seo/listings';
-import { findHref, getSiteUrl } from '@/lib/seo/site';
+import { breedPageState, getAdoptListings } from '@/lib/seo/listings';
+import { adoptPageMetadata, findHref } from '@/lib/seo/site';
 import { breadcrumbJsonLd, collectionPageJsonLd, faqJsonLd } from '@/lib/seo/structured-data';
 import {
   BREED_FACTS_NOTE,
@@ -29,9 +29,12 @@ import LinkChips from '@/components/adopt/LinkChips';
 // Next.js needs a literal here.
 export const revalidate = 3600;
 export const dynamicParams = true;
+// Room to build and store the "couldn't load" page when the provider is slow (it is cut off after 8 seconds).
+export const maxDuration = 30;
 
 export function generateStaticParams() {
   // Built on first request and then cached, so the build makes no calls to the listings provider.
+  // Addresses that are not a listed breed never get here: the middleware answers them.
   return [];
 }
 
@@ -42,18 +45,13 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   const breed = getBreedBySlug(slug);
   if (!breed) return {};
   const listings = await getAdoptListings(breed);
-  const title = `${breed.plural} for Adoption Near You`;
-  const description = `Meet adoptable ${breed.plural} from shelters and rescues across the US. ${breed.summary.split('. ')[0]}. Updated daily.`;
-  const url = `${getSiteUrl()}/adopt/${breed.slug}`;
-  return {
-    title,
-    description,
-    alternates: { canonical: url },
-    openGraph: { type: 'website', url, title: `${title} | DogYenta`, description },
-    twitter: { card: 'summary_large_image', title: `${title} | DogYenta`, description },
-    // A page built while listings could not be loaded is kept out of the index until it is rebuilt.
-    robots: listings.ok ? undefined : { index: false, follow: true },
-  };
+  return adoptPageMetadata({
+    title: `${breed.plural} for Adoption`,
+    description: `Meet adoptable ${breed.plural} from shelters and rescues across the US. ${breed.summary.split('. ')[0]}. Updated daily.`,
+    path: `/adopt/${breed.slug}`,
+    // A page built without its listings is kept out of the index until it is rebuilt.
+    state: breedPageState(listings),
+  });
 }
 
 export default async function BreedPage({ params }: { params: Promise<Params> }) {
@@ -94,7 +92,7 @@ export default async function BreedPage({ params }: { params: Promise<Params> })
 
       <header className="text-measure-wide">
         <Breadcrumbs crumbs={crumbs} />
-        <h1 className="headline">{breed.plural} for Adoption Near You</h1>
+        <h1 className="headline">{breed.plural} for Adoption</h1>
         <p className="subhead mt-3">{breed.summary}</p>
         <dl className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
           <div className="card p-3">
@@ -133,15 +131,15 @@ export default async function BreedPage({ params }: { params: Promise<Params> })
           <h2 id="listings-heading" className="text-2xl font-bold text-slate-900">
             Adoptable {breed.plural}
           </h2>
-          {listings.ok && listings.total > 0 && (
-            <p className="caption">
-              Showing {listings.dogs.length} of {listings.total.toLocaleString()} listed · updated daily
-            </p>
+          {listings.ok && listings.dogs.length > 0 && (
+            // Only what is shown is counted: the provider's total can include other breeds.
+            <p className="caption">Showing {listings.dogs.length} · updated daily</p>
           )}
         </div>
         <AdoptDogGrid
           listings={listings}
           emptyHeading={`No ${breed.plural} are currently listed.`}
+          unnarrowedHeading={`We couldn\u2019t narrow today\u2019s listings to ${breed.plural}.`}
           emptyBody="Try a search by ZIP code to see dogs near you. With DogYenta Pro, a paid plan, you can save your preferences and get new matches by email."
           findHref={searchHref}
         />
