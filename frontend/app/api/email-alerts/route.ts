@@ -425,7 +425,7 @@ export async function DELETE(request: NextRequest) {
         }
       }
     } catch (e) {
-      console.error('Subscription cancellation failed (continuing):', e);
+      console.error('Subscription cancellation failed (continuing):', describeErrorForLog(e));
     }
 
     return NextResponse.json({
