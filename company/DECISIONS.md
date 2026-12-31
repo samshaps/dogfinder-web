@@ -16,6 +16,20 @@ Format:
 
 ---
 
+## 2026-12-31 — AI limits, fallback wording and email reason box merged to `staging`
+- Decided by: CEO, under Sam's instruction that the CEO performs `staging` merges
+- Decision: merged #17, #21 and #22, as merge commits, after an independent
+  check, CPO acceptance of all three, and a set of fixes the check asked for.
+  The CEO read the changes made after the check and ran the combined tree:
+  508 tests pass, type-check clean.
+- State: everything built and reviewed so far is on `staging`. Only #10
+  (draft, waiting on a certificate) is open. Nothing has gone to `main`.
+- Before `main`: Sam merges; the store variables the AI limits depend on must
+  be confirmed in production first, otherwise the site shows built reasons
+  instead of AI-written ones. See the promotion runbook in `reports/`.
+- Not verified: anything against the real mail, database, store or AI
+  provider. The first real proof is a production run of the alert job.
+
 ## 2026-12-31 — The CEO performs merges to `staging`
 - Decided by: Sam
 - Decision: the CEO handles merges to `staging`. Sam still merges to `main`.
