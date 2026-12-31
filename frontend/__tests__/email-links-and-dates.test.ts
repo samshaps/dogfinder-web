@@ -181,6 +181,25 @@ describe('alert email: dates, links and images', () => {
     });
   });
 
+  describe('unsubscribe', () => {
+    it('does not offer one-click unsubscribe, which the unsubscribe page cannot honour', async () => {
+      const sent = await render(templateData([match()])) as any;
+
+      const headerNames = Object.keys(sent.headers ?? {}).map((name) => name.toLowerCase());
+      expect(headerNames).not.toContain('list-unsubscribe-post');
+      expect(JSON.stringify(sent.headers)).not.toMatch(/One-Click/i);
+    });
+
+    it('keeps the visible unsubscribe link in the HTML and text parts', async () => {
+      const sent = await render(templateData([match()]));
+
+      const links = [...sent.html.matchAll(/<a href="([^"]+)"[^>]*>\s*Unsubscribe/g)].map((m) => m[1]);
+      expect(links.length).toBeGreaterThan(0);
+      for (const href of links) expect(new URL(href).pathname).toBe('/unsubscribe');
+      expect(sent.text).toMatch(/^Unsubscribe: https:\/\/\S+\/unsubscribe\?token=/m);
+    });
+  });
+
   describe('dog with no photo', () => {
     it('shows no image rather than a placeholder that does not load', async () => {
       const sent = await render(templateData([match({ photos: [] })]));
