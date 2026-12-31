@@ -3,6 +3,8 @@ import { getSupabaseClient } from '@/lib/supabase-auth';
 import { sendDogMatchAlert } from '@/lib/email/service';
 import { toEmailDogMatch } from '@/lib/email/alert-matches';
 import { summarizeCronRun } from '@/lib/email/cron-summary';
+import { checkPlanAllowsAlerts, isDueByCadence, normalizeCadence } from '@/lib/email/send-rules';
+import { getUserPlan } from '@/lib/stripe/plan-utils';
 import { describeErrorForLog, redactEmails } from '@/lib/email/log-safe';
 import { RATE_LIMITS } from '@/lib/email/config';
 import { appConfig } from '@/lib/config';
@@ -170,6 +172,42 @@ async function handleCronJob(request: NextRequest) {
       try {
         processed++;
         const user = (alertSetting as any).users;
+
+        // Alerts are a Pro feature. The settings API refuses to enable them for a
+        // free user, but a user who later downgrades keeps enabled = true, so the
+        // plan is checked again at send time.
+        const planCheck = checkPlanAllowsAlerts(await getUserPlan(userRef));
+        if (!planCheck.allowed) {
+          if (planCheck.reason === 'plan_unknown') {
+            console.error(`❌ Could not read the plan for user ${userRef}; not sending`);
+            errors++;
+            results.push({
+              user: userRef,
+              status: 'error',
+              error: 'Could not determine plan',
+            });
+          } else {
+            console.log(`ℹ️ User ${userRef} is not on Pro; skipping`);
+            results.push({
+              user: userRef,
+              status: 'not_pro',
+              reason: 'Email alerts are a Pro feature',
+            });
+          }
+          continue;
+        }
+
+        // Weekly subscribers are only emailed on Monday (US Eastern).
+        const cadence = normalizeCadence((alertSetting as any).cadence);
+        if (!isDueByCadence(cadence, new Date())) {
+          console.log(`ℹ️ User ${userRef} is on a weekly cadence and today is not the send day; skipping`);
+          results.push({
+            user: userRef,
+            status: 'not_due',
+            reason: 'Weekly alerts are sent on Mondays',
+          });
+          continue;
+        }
 
         // Fetch preferences for this user (no FK join dependency)
         const { data: prefs, error: prefsError } = await (client as any)
@@ -394,7 +432,7 @@ async function handleCronJob(request: NextRequest) {
           preferences: {
             zipCodes,
             radiusMi: preferences.radius || preferences.radius_mi || 50,
-            frequency: (alertSetting as any).cadence || 'daily',
+            frequency: cadence,
             // Spread all other preference fields for email template
             ...preferences,
           },
@@ -414,17 +452,37 @@ async function handleCronJob(request: NextRequest) {
             ...dogsToSend.map((dog: any) => dog.id)
           ].slice(-100); // Keep only last 100 IDs
           
+          // Supabase reports a failed write in `error` rather than by throwing.
+          // If this write is lost the same dogs go out again on the next run, so
+          // it is counted as an error and the run is reported as failed.
+          let stateSaved = true;
           try {
-            await (client as any)
+            const { error: updateError } = await (client as any)
               .from('alert_settings')
               .update({
                 last_sent_at_utc: new Date().toISOString(),
                 last_seen_ids: newLastSeenIds,
               })
               .eq('user_id', (alertSetting as any).user_id);
+            if (updateError) {
+              stateSaved = false;
+              console.error(`❌ Failed to update alert settings for user ${userRef}:`, describeErrorForLog(updateError));
+            }
           } catch (updateError) {
+            stateSaved = false;
             console.error(`❌ Failed to update alert settings for user ${userRef}:`, describeErrorForLog(updateError));
-            // Don't fail the whole process for this
+          }
+
+          if (!stateSaved) {
+            errors++;
+            results.push({
+              user: userRef,
+              status: 'sent_state_not_saved',
+              error: 'Email sent, but last_sent_at_utc and last_seen_ids could not be saved',
+              matchesCount: emailMatches.length,
+              messageId: emailResult.messageId,
+            });
+            continue;
           }
 
           results.push({
