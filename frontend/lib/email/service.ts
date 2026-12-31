@@ -6,6 +6,7 @@ import {
   EmailEventType,
   EmailDogMatch
 } from './types';
+import { describeErrorForLog } from './log-safe';
 import { signUnsubToken } from '@/lib/tokens';
 // Server-side (service role) client. email_events and users are protected by RLS
 // (migrations/1760029096432_enable_rls.sql), so the anon client from '@/lib/supabase'
@@ -24,7 +25,7 @@ export async function sendDogMatchAlert(
   templateData: EmailTemplateData
 ): Promise<EmailServiceResponse> {
   try {
-    console.log('📧 Sending dog match alert email to:', templateData.user.email);
+    console.log('📧 Sending dog match alert email');
     
     // Validate template data
     const validationResult = EmailTemplateDataSchema.safeParse(templateData);
@@ -66,7 +67,7 @@ export async function sendDogMatchAlert(
     const textContent = generateEmailText(withLink);
     
     // Send email via Resend
-    console.log('📤 Calling Resend API to send alert to:', templateData.user.email);
+    console.log('📤 Calling Resend API to send alert');
     const result = await resend.emails.send({
       from: EMAIL_CONFIG.from,
       to: [templateData.user.email],
@@ -94,7 +95,7 @@ export async function sendDogMatchAlert(
     });
 
     if (result.error) {
-      console.error('❌ Email send failed:', result.error);
+      console.error('❌ Email send failed:', describeErrorForLog(result.error));
       await logEmailEvent({
         userId: templateData.user.id,
         email: templateData.user.email,
@@ -117,7 +118,7 @@ export async function sendDogMatchAlert(
     }
 
     if (!result.data || !result.data.id) {
-      console.error('❌ Resend returned success but no message ID:', JSON.stringify(result, null, 2));
+      console.error('❌ Resend returned success but no message ID');
       await logEmailEvent({
         userId: templateData.user.id,
         email: templateData.user.email,
@@ -151,7 +152,7 @@ export async function sendDogMatchAlert(
     };
 
   } catch (error) {
-    console.error('❌ Email service error:', error);
+    console.error('❌ Email service error:', describeErrorForLog(error));
     
     await logEmailEvent({
       userId: templateData.user.id,
@@ -281,7 +282,7 @@ export async function sendTestEmail(
     console.log('📧 Sending test email');
     return await sendTestEmailWithStubData(to, userEmail, getResendClient());
   } catch (error) {
-    console.error('❌ Test email service error:', error);
+    console.error('❌ Test email service error:', describeErrorForLog(error));
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Unknown error',
@@ -343,11 +344,7 @@ async function sendTestEmailWithStubData(
     const htmlContent = generateEmailHTML(testWithLink);
     const textContent = generateEmailText(testWithLink);
     
-    console.log('📤 Calling Resend API with stub data:', {
-      from: EMAIL_CONFIG.from,
-      to,
-      replyTo: EMAIL_CONFIG.replyTo,
-    });
+    console.log('📤 Calling Resend API with stub data');
 
     const result = await resend.emails.send({
       from: EMAIL_CONFIG.from,
@@ -372,7 +369,7 @@ async function sendTestEmailWithStubData(
     });
 
     if (result.error) {
-      console.error('❌ Test email failed (stub data):', result.error);
+      console.error('❌ Test email failed (stub data):', describeErrorForLog(result.error));
       let enhancedError = result.error.message || 'Failed to send test email';
       if (enhancedError.includes('domain') || enhancedError.includes('Domain')) {
         enhancedError = `${enhancedError}. Please verify your domain in the Resend dashboard (resend.com/domains).`;
@@ -410,7 +407,7 @@ async function sendTestEmailWithStubData(
     };
 
   } catch (error) {
-    console.error('❌ Test email stub service error:', error);
+    console.error('❌ Test email stub service error:', describeErrorForLog(error));
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Unknown error',
@@ -451,7 +448,7 @@ async function logEmailEvent(event: {
         .maybeSingle();
 
       if (userError) {
-        console.warn('⚠️ Could not resolve user ID for email event:', userError.message);
+        console.warn('⚠️ Could not resolve user ID for email event:', describeErrorForLog(userError));
       } else if (userData?.id && UUID_RE.test(String(userData.id))) {
         userId = String(userData.id);
       }
@@ -476,12 +473,12 @@ async function logEmailEvent(event: {
       });
 
     if (insertError) {
-      console.error('❌ Failed to insert email event:', insertError);
+      console.error('❌ Failed to insert email event:', describeErrorForLog(insertError));
     } else {
       console.log('📝 Email event logged:', event.eventType);
     }
   } catch (error) {
-    console.error('❌ Failed to log email event:', error);
+    console.error('❌ Failed to log email event:', describeErrorForLog(error));
     // Don't throw - logging failures shouldn't break email sending
   }
 }

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase-auth';
 import { sendDogMatchAlert } from '@/lib/email/service';
 import { toEmailDogMatch } from '@/lib/email/alert-matches';
+import { summarizeCronRun } from '@/lib/email/cron-summary';
+import { describeErrorForLog, redactEmails } from '@/lib/email/log-safe';
 import { RATE_LIMITS } from '@/lib/email/config';
 import { appConfig } from '@/lib/config';
 import crypto from 'crypto';
@@ -62,7 +64,7 @@ async function handleCronJob(request: NextRequest) {
       .eq('enabled', true);
 
     if (alertSettingsError) {
-      console.error('❌ Error fetching alert settings:', alertSettingsError);
+      console.error('❌ Error fetching alert settings:', describeErrorForLog(alertSettingsError));
       return NextResponse.json(
         { error: 'Failed to fetch alert settings', details: alertSettingsError.message },
         { status: 500 }
@@ -102,7 +104,7 @@ async function handleCronJob(request: NextRequest) {
         .single();
 
       if (userError || !user) {
-        console.warn(`⚠️ User not found for alert_setting user_id: ${alertSetting.user_id}`, userError?.message);
+        console.warn(`⚠️ User not found for alert_setting user_id: ${alertSetting.user_id}`, userError ? describeErrorForLog(userError).message : '');
         continue;
       }
 
@@ -118,8 +120,6 @@ async function handleCronJob(request: NextRequest) {
         user_id: as.user_id,
         enabled: as.enabled,
         hasUser: !!as.users,
-        userEmail: as.users?.email,
-        userName: as.users?.name
       }))
     });
 
@@ -154,11 +154,13 @@ async function handleCronJob(request: NextRequest) {
     // Process each user with individual error handling
     for (const alertSetting of alertSettings) {
       const userEmail = (alertSetting as any).users?.email;
+      // Logs and the response body identify users by id only: no email addresses in logs.
+      const userRef = String((alertSetting as any).user_id);
       if (!userEmail) {
-        console.error('❌ Alert setting missing user email:', alertSetting);
+        console.error(`❌ Alert setting for user ${userRef} has no email address`);
         errors++;
         results.push({
-          user: 'unknown',
+          user: userRef,
           status: 'error',
           error: 'Missing user email in alert setting',
         });
@@ -177,9 +179,9 @@ async function handleCronJob(request: NextRequest) {
           .single();
 
         if (prefsError || !prefs) {
-          console.log(`ℹ️ No preferences found for ${userEmail}:`, prefsError?.message || 'No data');
+          console.log(`ℹ️ No preferences found for user ${userRef}:`, prefsError ? describeErrorForLog(prefsError).message : 'No data');
           results.push({
-            user: userEmail,
+            user: userRef,
             status: 'no_prefs',
             reason: prefsError?.message || 'No preferences found for user',
           });
@@ -188,7 +190,7 @@ async function handleCronJob(request: NextRequest) {
 
         const preferences = prefs as any;
         
-        console.log(`👤 Processing user: ${user.email}`);
+        console.log(`👤 Processing user ${userRef}`);
 
         // Check if we already sent an email today (simplified rate limiting)
         const today = new Date();
@@ -199,9 +201,9 @@ async function handleCronJob(request: NextRequest) {
           todayStart.setHours(0, 0, 0, 0);
           
           if (lastSent >= todayStart) {
-            console.log(`⏰ Email already sent today for ${user.email}`);
+            console.log(`⏰ Email already sent today for user ${userRef}`);
             results.push({
-              user: user.email,
+              user: userRef,
               status: 'already_sent_today',
               reason: 'Email already sent today',
             });
@@ -211,9 +213,9 @@ async function handleCronJob(request: NextRequest) {
 
         // Check if user is paused
         if ((alertSetting as any).paused_until && new Date((alertSetting as any).paused_until) > new Date()) {
-          console.log(`⏸️ User ${user.email} is paused until ${(alertSetting as any).paused_until}`);
+          console.log(`⏸️ User ${userRef} is paused until ${(alertSetting as any).paused_until}`);
           results.push({
-            user: user.email,
+            user: userRef,
             status: 'paused',
             reason: 'User has paused alerts',
           });
@@ -224,7 +226,7 @@ async function handleCronJob(request: NextRequest) {
         const searchParams = convertPreferencesToSearchParams(preferences);
         
         // Search for dogs via internal Next.js API route (single hop on Vercel)
-        console.log(`🔍 Searching for dogs for ${userEmail}...`);
+        console.log(`🔍 Searching for dogs for user ${userRef}...`);
         let dogsResponse: any;
         try {
           // Construct base URL for server-side fetch
@@ -255,7 +257,7 @@ async function handleCronJob(request: NextRequest) {
           queryParams.append('limit', (searchParams.limit || 20).toString()); // cap inside route too
 
           const apiUrl = `${baseUrl}/api/dogs?${queryParams.toString()}`;
-          console.log(`📡 Calling internal API route: ${apiUrl}`);
+          console.log('📡 Calling internal API route /api/dogs');
 
           // Single attempt with 30s timeout (internal route has its own retry/limits)
           const controller = new AbortController();
@@ -274,10 +276,10 @@ async function handleCronJob(request: NextRequest) {
             total: data.total || 0,
           };
         } catch (searchError) {
-          console.error(`❌ Dog search failed for ${userEmail}:`, searchError);
+          console.error(`❌ Dog search failed for user ${userRef}:`, describeErrorForLog(searchError));
           errors++;
           results.push({
-            user: userEmail,
+            user: userRef,
             status: 'error',
             error: `Dog search failed: ${searchError instanceof Error ? searchError.message : 'Unknown error'}`,
           });
@@ -285,9 +287,9 @@ async function handleCronJob(request: NextRequest) {
         }
         
         if (!dogsResponse.dogs || dogsResponse.dogs.length === 0) {
-          console.log(`ℹ️ No dogs found for ${userEmail}`);
+          console.log(`ℹ️ No dogs found for user ${userRef}`);
           results.push({
-            user: userEmail,
+            user: userRef,
             status: 'no_matches',
             reason: 'No dogs found matching preferences',
           });
@@ -322,9 +324,9 @@ async function handleCronJob(request: NextRequest) {
 
         // Skip send if no matches found
         if (matchesFoundTotal === 0) {
-          console.log(`ℹ️ No new or updated dogs found for ${user.email} since last send`);
+          console.log(`ℹ️ No new or updated dogs found for user ${userRef} since last send`);
           results.push({
-            user: user.email,
+            user: userRef,
             status: 'no_new_matches',
             reason: 'No new or updated dogs since last alert',
           });
@@ -339,16 +341,16 @@ async function handleCronJob(request: NextRequest) {
         const dogsToSend = newDogs.slice(0, maxDogs);
 
         // Fetch AI reasoning for dogs (with timeout/error handling)
-        console.log(`🤖 Fetching AI reasoning for ${dogsToSend.length} dogs for ${userEmail}...`);
+        console.log(`🤖 Fetching AI reasoning for ${dogsToSend.length} dogs for user ${userRef}...`);
         let aiReasons: Record<string, string> = {};
         try {
           const { fetchAIReasoningForDogs } = await import('@/lib/email/service');
           aiReasons = await fetchAIReasoningForDogs((alertSetting as any).user_id, dogsToSend, preferences).catch((err) => {
-            console.warn(`⚠️ AI reasoning fetch failed for ${userEmail}, continuing with fallback:`, err instanceof Error ? err.message : 'Unknown error');
+            console.warn(`⚠️ AI reasoning fetch failed for user ${userRef}, continuing with fallback:`, describeErrorForLog(err).message);
             return {};
           });
         } catch (importError) {
-          console.warn(`⚠️ Failed to import fetchAIReasoningForDogs for ${userEmail}:`, importError instanceof Error ? importError.message : 'Unknown error');
+          console.warn(`⚠️ Failed to import fetchAIReasoningForDogs for user ${userRef}:`, describeErrorForLog(importError).message);
         }
 
         // Convert dogs to email format (normalized Dog -> template)
@@ -363,7 +365,7 @@ async function handleCronJob(request: NextRequest) {
         });
 
         // Send email alert with retry logic
-        console.log(`📧 Sending email alert to ${userEmail} with ${emailMatches.length} matches`);
+        console.log(`📧 Sending email alert to user ${userRef} with ${emailMatches.length} matches`);
         
         // Normalize zipCodes - handle both location string and zip_codes array
         let zipCodes: string[] = [];
@@ -421,12 +423,12 @@ async function handleCronJob(request: NextRequest) {
               })
               .eq('user_id', (alertSetting as any).user_id);
           } catch (updateError) {
-            console.error(`❌ Failed to update alert settings for ${userEmail}:`, updateError);
+            console.error(`❌ Failed to update alert settings for user ${userRef}:`, describeErrorForLog(updateError));
             // Don't fail the whole process for this
           }
 
           results.push({
-            user: userEmail,
+            user: userRef,
             status: 'sent',
             matchesCount: emailMatches.length,
             messageId: emailResult.messageId,
@@ -434,27 +436,35 @@ async function handleCronJob(request: NextRequest) {
         } else {
           errors++;
           results.push({
-            user: userEmail,
+            user: userRef,
             status: 'error',
-            error: emailResult.error,
+            error: emailResult.error ? redactEmails(String(emailResult.error)) : undefined,
           });
         }
 
       } catch (error) {
         errors++;
-        console.error(`❌ Error processing user ${userEmail}:`, error);
+        console.error(`❌ Error processing user ${userRef}:`, describeErrorForLog(error));
         results.push({
-          user: userEmail,
+          user: userRef,
           status: 'error',
-          error: error instanceof Error ? error.message : 'Unknown error',
+          error: describeErrorForLog(error).message,
         });
       }
     }
 
-    console.log(`✅ Email alerts cron job completed: ${processed} processed, ${sent} sent, ${errors} errors`);
+    // One structured line per run, with counts only, so a run can be checked from the logs.
+    const summary = summarizeCronRun({ processed, sent, errors, results });
+    if (summary.ok) {
+      console.log('✅ email-alerts cron summary', JSON.stringify(summary));
+    } else {
+      console.error('❌ email-alerts cron summary', JSON.stringify(summary));
+    }
 
+    // A run in which any user's alert failed is a failed run. Returning 200 here is
+    // what let this job fail every day while Vercel showed a healthy cron.
     return NextResponse.json({
-      message: 'Email alerts cron job completed',
+      message: summary.ok ? 'Email alerts cron job completed' : 'Email alerts cron job completed with errors',
       processed,
       sent,
       errors,
@@ -463,14 +473,13 @@ async function handleCronJob(request: NextRequest) {
         vercelEnv: process.env.VERCEL_ENV,
         hasCronSecret: !!cronSecret,
         authHeaderPresent: !!authHeader,
-        cronSecretLength: cronSecret?.length || 0
       }
-    });
+    }, { status: summary.ok ? 200 : 500 });
 
   } catch (error) {
-    console.error('❌ Email alerts cron job failed:', error);
+    console.error('❌ Email alerts cron job failed:', describeErrorForLog(error));
     return NextResponse.json(
-      { error: 'Email alerts cron job failed', details: error instanceof Error ? error.message : 'Unknown error' },
+      { error: 'Email alerts cron job failed', details: describeErrorForLog(error).message },
       { status: 500 }
     );
   }
@@ -493,13 +502,6 @@ export async function POST(request: NextRequest) {
  * Constant-time comparison for cron authentication
  */
 function isValidCronAuth(authHeader: string | null, secret: string): boolean {
-  console.log('🔍 isValidCronAuth debug:', {
-    hasAuthHeader: !!authHeader,
-    authHeaderPrefix: authHeader?.substring(0, 10),
-    secretLength: secret?.length || 0,
-    providedSecretLength: authHeader?.slice(7)?.length || 0
-  });
-  
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     console.log('❌ Auth header missing or invalid prefix');
     return false;
@@ -541,7 +543,7 @@ async function sendEmailWithRetry(
       
       // If it's a transient error, retry
       if (isTransientError(result.error)) {
-        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, result.error);
+        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, redactEmails(String(result.error)));
         if (attempt < maxRetries) {
           // Exponential backoff: 1s, 2s, 4s
           await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
@@ -556,7 +558,7 @@ async function sendEmailWithRetry(
       lastError = error instanceof Error ? error : new Error('Unknown error');
       
       if (isTransientError(lastError.message)) {
-        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, lastError.message);
+        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, redactEmails(lastError.message));
         if (attempt < maxRetries) {
           await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
           continue;

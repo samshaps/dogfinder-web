@@ -313,4 +313,61 @@ describe('email alert cron regressions', () => {
       expect(row.user_id).toBe(USER_ID);
     });
   });
+  describe('service logs carry no email addresses', () => {
+    const RECIPIENT = 'someone-else@example.org';
+
+    function captureLogs() {
+      const lines: string[] = [];
+      const record = (...args: unknown[]) => {
+        lines.push(args.map((a) => (typeof a === 'string' ? a : a instanceof Error ? `${a.message} ${a.stack}` : JSON.stringify(a))).join(' '));
+      };
+      const spies = (['log', 'warn', 'error', 'info'] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation(record)
+      );
+      return { lines, restore: () => spies.forEach((spy) => spy.mockRestore()) };
+    }
+
+    function expectNoAddresses(lines: string[]) {
+      expect(lines.length).toBeGreaterThan(0);
+      const all = lines.join('\n');
+      expect(all).not.toContain(USER_EMAIL);
+      expect(all).not.toContain(RECIPIENT);
+      expect(all).not.toMatch(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    }
+
+    // What Resend and Postgres can hand back: the address inside the error itself.
+    const resendError = () => ({
+      data: null,
+      error: { name: 'validation_error', statusCode: 422, message: `Invalid \`to\` field: ${RECIPIENT} and ${USER_EMAIL}` },
+    });
+
+    it.each([
+      ['succeeds', () => {}],
+      ['is rejected by Resend', () => resendSendMock.mockResolvedValue(resendError())],
+      ['gets no message id back', () => resendSendMock.mockResolvedValue({ data: { to: USER_EMAIL }, error: null })],
+      ['throws', () => resendSendMock.mockRejectedValue(new Error(`socket hang up sending to ${USER_EMAIL}`))],
+      ['cannot save its event', () => emailEventsInsert.mockResolvedValue({
+        error: { code: '22P02', message: `invalid input syntax for type uuid: "${USER_EMAIL}"`, details: `Failing row contains (${USER_EMAIL})` },
+      })],
+      ['cannot resolve the user', () => usersLookup.mockResolvedValue({ data: null, error: { message: `no row for ${USER_EMAIL}` } })],
+    ])('when an alert %s', async (_label, arrange) => {
+      arrange();
+      const logs = captureLogs();
+      await sendDogMatchAlert(templateData([toEmailDogMatch(apiDog())], { id: undefined }));
+      logs.restore();
+      expectNoAddresses(logs.lines);
+    });
+
+    it.each([
+      ['succeeds', () => {}],
+      ['is rejected by Resend', () => resendSendMock.mockResolvedValue(resendError())],
+      ['throws', () => resendSendMock.mockRejectedValue(new Error(`socket hang up sending to ${RECIPIENT}`))],
+    ])('when a test email %s', async (_label, arrange) => {
+      arrange();
+      const logs = captureLogs();
+      await sendTestEmail(RECIPIENT, USER_EMAIL);
+      logs.restore();
+      expectNoAddresses(logs.lines);
+    });
+  });
 });
