@@ -138,6 +138,40 @@ describe('every line', () => {
   });
 });
 
+describe('table lookups', () => {
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'])('treats a size of "%s" as no size', (size) => {
+    const line = buildFallbackReason({ name: 'Bella', breeds: ['Husky'], size }, undefined, true);
+
+    expect(line).toBe('Bella is a Husky.');
+    expect(line).not.toMatch(/function|native code|\[object/);
+  });
+
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('treats a breed of "%s" as a breed with no known traits', (breed) => {
+    const line = buildFallbackReason({ name: 'Bella', breeds: [breed], size: 'large' }, undefined, false);
+
+    expect(line).toBe(`Bella is a ${breed}.`);
+    expect(line).not.toMatch(/function|native code|\[object|known for/);
+  });
+});
+
+describe('breed line and the number of listed breeds', () => {
+  it('gives the breed line to a dog with exactly one listed breed that is in the table', () => {
+    expect(buildFallbackReason({ name: 'Bella', breeds: ['Beagle'] }, undefined, false)).toBe('Bella is a Beagle, a breed known for being friendly and curious.');
+  });
+
+  it.each([
+    [['Beagle', 'Poodle']],
+    [['Beagle', 'Mixed Breed']],
+    [['Beagle', 'Terrier', 'Hound']],
+  ])('gives the plain line to a dog listed as %j', (breeds) => {
+    expect(buildFallbackReason({ name: 'Bella', breeds }, undefined, false)).toBe('Bella is a Beagle.');
+  });
+
+  it('does not count empty entries as breeds', () => {
+    expect(buildFallbackReason({ name: 'Bella', breeds: ['Beagle', '', '  '] }, undefined, false)).toBe('Bella is a Beagle, a breed known for being friendly and curious.');
+  });
+});
+
 describe('lists and articles', () => {
   it('joins one, two and three or more items', () => {
     expect(joinList(['a'])).toBe('a');

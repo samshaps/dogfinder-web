@@ -16,12 +16,13 @@ type FallbackDog = { name?: string; breeds?: string[]; size?: string };
 const CATEGORY_ORDER = ['breed', 'age', 'size', 'energy', 'temperament'] as const;
 type Category = (typeof CATEGORY_ORDER)[number];
 
-const SIZE_WORDS: Record<string, string> = { small: 'small', medium: 'medium', large: 'large', xl: 'extra-large' };
+// Maps, not plain objects: a value such as "constructor" must find nothing.
+const SIZE_WORDS = new Map<string, string>([['small', 'small'], ['medium', 'medium'], ['large', 'large'], ['xl', 'extra-large']]);
 
 // What each breed is known for. Read as "a breed known for being <a> and <b>".
 // Each entry is exactly two adjectives about temperament: no noun phrases,
 // nothing about who the dog suits, nothing medical. Used only by these lines.
-const BREED_TRAITS: Record<string, [string, string]> = {
+const BREED_TRAITS = new Map<string, [string, string]>(Object.entries({
   'great pyrenees': ['calm', 'protective'],
   'australian shepherd': ['highly intelligent', 'energetic'],
   'golden retriever': ['friendly', 'intelligent'],
@@ -32,7 +33,7 @@ const BREED_TRAITS: Record<string, [string, string]> = {
   'poodle': ['intelligent', 'easy to train'],
   'bulldog': ['calm', 'friendly'],
   'siberian husky': ['energetic', 'friendly'],
-};
+} satisfies Record<string, [string, string]>));
 
 const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 
@@ -81,7 +82,7 @@ function acceptable(line: string, name: string): boolean {
 
 /** Only an exact breed name gets the breed line; a mix or a longer name does not. */
 function breedTraits(breed: string): string[] {
-  return BREED_TRAITS[breed.toLowerCase()] ?? [];
+  return BREED_TRAITS.get(breed.toLowerCase()) ?? [];
 }
 
 /** "Mixed Breed" is not a breed name, so it is written as a description. */
@@ -100,7 +101,9 @@ export function buildFallbackReason(
     const name = clean(dog?.name);
     if (!name) return lastResortReason(dog);
     const breed = clean(dog?.breeds?.[0]);
-    const size = SIZE_WORDS[clean(dog?.size).toLowerCase()] ?? '';
+    const size = SIZE_WORDS.get(clean(dog?.size).toLowerCase()) ?? '';
+    // The breed line is for a dog listed with exactly one breed.
+    const listedBreeds = (Array.isArray(dog?.breeds) ? dog.breeds : []).map(clean).filter(Boolean);
     const candidates: string[] = [];
 
     // The breed as it reads after "a/an": "Husky", or "mixed-breed dog".
@@ -122,7 +125,7 @@ export function buildFallbackReason(
       describesDog();
     } else if (breed) {
       // C: no preferences given.
-      const traits = joinList(breedTraits(breed));
+      const traits = listedBreeds.length === 1 ? joinList(breedTraits(breed)) : '';
       if (traits) candidates.push(`${name} is ${article(breed)} ${breed}, a breed known for being ${traits}.`);
       candidates.push(`${name} is ${article(kind)} ${kind}.`);
     }
