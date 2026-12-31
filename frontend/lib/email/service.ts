@@ -7,6 +7,7 @@ import {
   EmailDogMatch
 } from './types';
 import { buildResultsPath } from './results-link';
+import { toPreferenceList } from './excluded-breeds';
 import { describeErrorForLog } from './log-safe';
 import { isIdempotencyConflict, DUPLICATE_SEND_CODE } from './send-once';
 import { signUnsubToken } from '@/lib/tokens';
@@ -230,7 +231,7 @@ export async function fetchAIReasoningForDogs(
       energy: preferences?.energy_level || preferences?.energy || undefined,
       temperament: preferences?.temperament_traits || preferences?.temperament || [],
       breedsInclude: preferences?.include_breeds || preferences?.breed || [],
-      breedsExclude: preferences?.exclude_breeds || [],
+      breedsExclude: toPreferenceList(preferences?.exclude_breeds),
     };
 
     const effectivePrefs = normalizeUserPreferences(userPreferences);
@@ -779,12 +780,12 @@ function generateEmailHTML(data: EmailTemplateData): string {
                             <div style="background:#f7fafc;border-left:4px solid #667eea;padding:16px 20px;margin:20px;border-radius:0 8px 8px 0;">
                                 <h2 style="margin:0 0 8px 0;color:#2d3748;font-size:18px;">Your Search Summary</h2>
                                 <p style="margin:4px 0;color:#4a5568;"><strong>Location:</strong> ${preferences.zipCodes.join(', ')} (within ${preferences.radiusMi} miles)</p>
-                                ${prefs?.include_breeds?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Include breeds:</strong> ${prefs.include_breeds.join(', ')}</p>` : ''}
-                                ${prefs?.exclude_breeds?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Exclude breeds:</strong> ${prefs.exclude_breeds.join(', ')}</p>` : ''}
-                                ${prefs?.age_preferences?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Ages:</strong> ${prefs.age_preferences.join(', ')}</p>` : ''}
-                                ${prefs?.size_preferences?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Sizes:</strong> ${prefs.size_preferences.join(', ')}</p>` : ''}
+                                ${summaryLine('Include breeds', prefs?.include_breeds)}
+                                ${summaryLine('Exclude breeds', prefs?.exclude_breeds)}
+                                ${summaryLine('Ages', prefs?.age_preferences)}
+                                ${summaryLine('Sizes', prefs?.size_preferences)}
                                 ${prefs?.energy_level ? `<p style="margin:4px 0;color:#4a5568;"><strong>Energy:</strong> ${prefs.energy_level}</p>` : ''}
-                                ${prefs?.temperament_traits?.length ? `<p style="margin:4px 0;color:#4a5568;"><strong>Temperament:</strong> ${prefs.temperament_traits.join(', ')}</p>` : ''}
+                                ${summaryLine('Temperament', prefs?.temperament_traits)}
                                 <p style="margin:4px 0;color:#4a5568;"><strong>Matches Found:</strong> ${totalMatchesDisplay} · showing top ${data.matches.length}</p>
                             </div>
                             
@@ -907,4 +908,15 @@ function generateEmailText(data: EmailTemplateData): string {
   text += `Terms: ${termsUrl}\n`;
   
   return text;
+}
+
+/**
+ * One line of the "your preferences" summary, or nothing when the preference
+ * is empty. Takes a list or a single string, so a value stored in either form
+ * prints instead of failing the whole email.
+ */
+function summaryLine(label: string, value: unknown): string {
+  const items = toPreferenceList(value);
+  if (items.length === 0) return '';
+  return `<p style="margin:4px 0;color:#4a5568;"><strong>${label}:</strong> ${items.map(escapeHtml).join(', ')}</p>`;
 }

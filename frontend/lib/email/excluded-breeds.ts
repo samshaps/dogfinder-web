@@ -9,13 +9,22 @@
  */
 import { dogBreedHit, expandUserBreedsV2 } from '@/utils/breedFuzzy';
 
-/** The subscriber's excluded breeds as clean strings; anything else is dropped. */
-export function toExcludedBreeds(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
+/**
+ * A stored preference as a list of clean strings. A list is taken as it is; a
+ * single non-empty string is a list of one; anything else is an empty list.
+ */
+export function toPreferenceList(raw: unknown): string[] {
+  const items = typeof raw === 'string' ? [raw] : raw;
+  if (!Array.isArray(items)) return [];
+  return items
     .filter((item): item is string => typeof item === 'string')
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
+}
+
+/** The subscriber's excluded breeds as clean strings. */
+export function toExcludedBreeds(raw: unknown): string[] {
+  return toPreferenceList(raw);
 }
 
 /** Dogs from /api/dogs with every dog of an excluded breed removed. */
