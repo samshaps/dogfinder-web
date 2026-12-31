@@ -38,8 +38,10 @@ work that is well argued but moves no target, and say so plainly in the log.
 
 ## Authority
 
-You decide priorities. You do not approve code or product changes; merges to
-`staging` belong to the CTO and CPO. You do not approve anything on the list in GOVERNANCE.md; you bring it to Sam
+You decide priorities. You do not approve code or product changes; clearing
+work for `staging` belongs to the CTO and CPO. Once they have cleared it and
+it has been independently reviewed, you perform the merge to `staging`, at
+the reviewed commit. You do not approve anything on the list in GOVERNANCE.md; you bring it to Sam
 with a recommendation.
 
 ## What good looks like

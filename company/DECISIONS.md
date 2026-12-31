@@ -16,6 +16,23 @@ Format:
 
 ---
 
+## 2026-12-31 — The CEO performs merges to `staging`
+- Decided by: Sam
+- Decision: the CEO handles merges to `staging`. Sam still merges to `main`.
+- Why: role agents are blocked from merging by the platform, which left
+  reviewed work with no way to move. Clearing work is unchanged: independent
+  review, CTO for code, CPO for anything a user sees.
+
+## 2026-12-31 — First merges to `staging`
+- Decided by: CEO, under the decision above
+- Decision: merged, each at its reviewed commit and as a merge commit, in this
+  order: #15, #16, #8, #9, #12, #13, #14, #18, #19, #20, #11 (which carries
+  #6). Not merged: #17 and #21 (changes pending), #22 (not yet reviewed),
+  #10 (draft, waiting on a certificate).
+- Evidence: on the merged branch 308 tests pass and the type-check is clean;
+  the Vercel deployment of `staging` is ready and the site responds.
+- Note: no alert email starts. The scheduled job runs on production only.
+
 ## 2026-12-31 — Combined review of PRs #16 to #20; further accepted work
 - Decided by: CEO, with CPO acceptance of user-visible changes
 - Decision: #16 (tidy-up), #18 (email send-backs), #19 (hide settings with no
