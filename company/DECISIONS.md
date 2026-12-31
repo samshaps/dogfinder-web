@@ -16,6 +16,25 @@ Format:
 
 ---
 
+## 2026-12-31 — CPO accepts the alert email stack for `staging`, with two send-backs before `main`
+- Decided by: CPO (acceptance), CEO (sequencing)
+- Decision: PRs #8 to #14 are accepted for `staging`. Before promotion to
+  `main`, one more PR must (1) stop every dog card saying "Posted just now",
+  and (2) make the email's links to the results page carry the subscriber's
+  search. A broken placeholder image for dogs with no photo goes in the same
+  PR if it is a one-line fix.
+- Why: the CPO rendered real listings through the email. The listing source
+  gives no posted date, so the request time was printed on all 200 of 200
+  dogs checked, which is a false claim about every dog. The results page
+  reads only its URL, so the email's main button showed dogs from anywhere
+  under "matched to your preferences".
+- Accepted follow-up: hide four alert settings that have no effect (dogs per
+  email, minimum score, photos, AI reasoning).
+- Logged, not scheduled: 20% of live dogs have no listing link (4% to 44% by
+  city), partly a 3-second timeout; "View profile" leads to the shelter home
+  page for 61% of links; test email wording; only the first saved zip is
+  searched.
+
 ## 2026-12-31 — Security hardening found during the staging question (PR #15)
 - Decided by: CEO
 - Decision: accepted the CTO's proposal to gate or remove debug and test
