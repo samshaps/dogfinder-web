@@ -223,16 +223,25 @@ export async function fetchAIReasoningForDogs(
     console.log(`🤖 Fetching AI reasoning for ${dogs.length} dogs (userId: ${userId}) via generateTop3Reasoning`);
 
     // Map raw DB preferences to UserPreferences so we can build EffectivePreferences
-    const userPreferences: UserPreferences = {
-      zipCodes: preferences?.zip_codes || (preferences?.location ? [preferences.location] : []),
-      radiusMi: preferences?.radius || preferences?.radius_mi || 50,
-      age: preferences?.age_preferences || preferences?.age || [],
-      size: preferences?.size_preferences || preferences?.size || [],
-      energy: preferences?.energy_level || preferences?.energy || undefined,
-      temperament: preferences?.temperament_traits || preferences?.temperament || [],
-      breedsInclude: preferences?.include_breeds || preferences?.breed || [],
-      breedsExclude: toPreferenceList(preferences?.exclude_breeds),
+    // Every stored preference goes through toPreferenceList: a value saved as a
+    // single string is a list of one, and anything else unusable is empty.
+    const stored = (...values: unknown[]): string[] => {
+      for (const value of values) {
+        const items = toPreferenceList(value);
+        if (items.length > 0) return items;
+      }
+      return [];
     };
+    const userPreferences = {
+      zipCodes: stored(preferences?.zip_codes, preferences?.location),
+      radiusMi: Number(preferences?.radius) || Number(preferences?.radius_mi) || 50,
+      age: stored(preferences?.age_preferences, preferences?.age),
+      size: stored(preferences?.size_preferences, preferences?.size),
+      energy: stored(preferences?.energy_level, preferences?.energy)[0],
+      temperament: stored(preferences?.temperament_traits, preferences?.temperament),
+      breedsInclude: stored(preferences?.include_breeds, preferences?.breed),
+      breedsExclude: stored(preferences?.exclude_breeds),
+    } as UserPreferences;
 
     const effectivePrefs = normalizeUserPreferences(userPreferences);
 
@@ -614,6 +623,17 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** The address if it is a well-formed http(s) address, otherwise null. */
+function safeHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 // Defaults used when a listing has no shelter name: 'Unknown Shelter' comes from
 // lib/dogProviders.ts and /api/dogs, 'Local Shelter' from the email mapping.
 const PLACEHOLDER_SHELTER_NAMES = new Set(['unknown shelter', 'local shelter']);
@@ -650,17 +670,24 @@ function describeShelterContact(dog: EmailDogMatch): string {
  */
 function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['preferences']): string {
   // No photo means no image at all: a placeholder address that does not load shows as a broken image.
-  const photo = dog.photos?.[0];
-  const alt = `${dog.name} — ${dog.breeds.join(', ')}`;
+  // Everything from a listing is escaped before it goes into the HTML, and an
+  // address is used only if it is an http(s) address.
+  const photo = safeHttpUrl(dog.photos?.[0]);
+  const name = escapeHtml(String(dog.name ?? ''));
+  const breedList = Array.isArray(dog.breeds) ? dog.breeds.filter((breed) => typeof breed === 'string') : [];
+  const breeds = escapeHtml(breedList.join(', '));
+  const alt = `${name} — ${breeds}`;
+  const listingUrl = safeHttpUrl(dog.url);
   const distance = dog.location.distanceMi ? ` (${Math.round(dog.location.distanceMi)} mi)` : '';
   const prefs = preferences as any;
   const resultsPath = buildResultsPath(prefs.search);
   // A dog may have no working listing link. Then the button goes to the user's
   // matches on DogYenta and the card shows how to reach the shelter directly,
   // mirroring the results page fallback.
-  const hasListingUrl = !!dog.url;
-  const dogUrl = hasListingUrl ? buildUTMUrl(dog.url as string, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl(resultsPath, `card_${dog.id}`, prefs.frequency || 'na');
-  const ctaLabel = hasListingUrl ? `View ${dog.name}'s Profile →` : 'See your matches on DogYenta →';
+  const hasListingUrl = listingUrl !== null;
+  const cardId = encodeURIComponent(String(dog.id));
+  const dogUrl = escapeHtml(buildUTMUrl(hasListingUrl ? listingUrl : resultsPath, `card_${cardId}`, prefs.frequency || 'na'));
+  const ctaLabel = hasListingUrl ? `View ${name}'s Profile →` : 'See your matches on DogYenta →';
   const shelterContact = hasListingUrl ? '' : describeShelterContact(dog);
   const shelterName = realShelterName(dog);
   
@@ -669,16 +696,16 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
          style="border:1px solid #e2e8f0;border-radius:12px;margin:16px 0;background:#fff;max-width:600px;">
 ${photo ? `    <tr>
       <td style="padding:0;">
-        <img src="${photo}" width="420" height="280" alt="${alt}" 
+        <img src="${escapeHtml(photo)}" width="420" height="280" alt="${alt}" 
              style="width:100%;max-width:420px;height:auto;border-radius:12px 12px 0 0;display:block;border:none;margin:0 0 12px 0;">
       </td>
     </tr>` : ''}
     <tr>
       <td style="padding:16px 20px;">
         <p style="color:#4a5568;font-size:14px;margin:0 0 8px 0;">
-          ${dog.breeds && dog.breeds.length ? dog.breeds.join(', ') : 'Mixed Breed'}
+          ${breeds || 'Mixed Breed'}
         </p>
-        <h3 style="margin:0 0 12px 0;font-size:20px;line-height:1.2;color:#1f2937;font-weight:700;">${dog.name}</h3>
+        <h3 style="margin:0 0 12px 0;font-size:20px;line-height:1.2;color:#1f2937;font-weight:700;">${name}</h3>
         <div style="margin:0 0 12px 0;">
           <span style="color:#6b7280;font-size:13px;">
             ${distance}
@@ -690,7 +717,7 @@ ${photo ? `    <tr>
         </div>` : ''}
         ${dog.reasons?.primary150 ? `
         <div style="background:#f3f4f6;border-radius:8px;padding:12px;margin:12px 0;color:#374151;font-size:14px;line-height:1.5;">
-          <strong>Why ${dog.name} fits:</strong> ${dog.reasons.primary150}
+          <strong>Why ${name} fits:</strong> ${escapeHtml(String(dog.reasons.primary150))}
         </div>` : ''}
         ${shelterContact ? `
         <div style="color:#4a5568;font-size:13px;line-height:1.5;margin:12px 0;">
@@ -735,7 +762,7 @@ function generateEmailHTML(data: EmailTemplateData): string {
   
   // Format ZIP list for preheader
   const zipList = formatZipList(preferences?.zipCodes || []);
-  const preheader = `Based on your preferences in ${zipList}. View all or manage alerts.`;
+  const preheader = `Based on your preferences in ${escapeHtml(String(zipList))}. View all or manage alerts.`;
   
   // Cap total matches display at 99+
   const totalMatchesDisplay = data.totalMatches >= 99 ? '99+' : data.totalMatches.toString();
@@ -779,12 +806,12 @@ function generateEmailHTML(data: EmailTemplateData): string {
                             <!-- Summary Box -->
                             <div style="background:#f7fafc;border-left:4px solid #667eea;padding:16px 20px;margin:20px;border-radius:0 8px 8px 0;">
                                 <h2 style="margin:0 0 8px 0;color:#2d3748;font-size:18px;">Your Search Summary</h2>
-                                <p style="margin:4px 0;color:#4a5568;"><strong>Location:</strong> ${preferences.zipCodes.join(', ')} (within ${preferences.radiusMi} miles)</p>
+                                <p style="margin:4px 0;color:#4a5568;"><strong>Location:</strong> ${toPreferenceList(preferences.zipCodes).map(escapeHtml).join(', ')} (within ${escapeHtml(String(preferences.radiusMi))} miles)</p>
                                 ${summaryLine('Include breeds', prefs?.include_breeds)}
                                 ${summaryLine('Exclude breeds', prefs?.exclude_breeds)}
                                 ${summaryLine('Ages', prefs?.age_preferences)}
                                 ${summaryLine('Sizes', prefs?.size_preferences)}
-                                ${prefs?.energy_level ? `<p style="margin:4px 0;color:#4a5568;"><strong>Energy:</strong> ${prefs.energy_level}</p>` : ''}
+                                ${summaryLine('Energy', prefs?.energy_level)}
                                 ${summaryLine('Temperament', prefs?.temperament_traits)}
                                 <p style="margin:4px 0;color:#4a5568;"><strong>Matches Found:</strong> ${totalMatchesDisplay} · showing top ${data.matches.length}</p>
                             </div>

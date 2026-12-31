@@ -26,6 +26,19 @@ vi.mock('@/lib/openai-client', () => ({
   runStructuredResponse: vi.fn(),
 }));
 
+// The real preference step, with a record of what the email hands it for the AI call.
+const handedToAi = vi.hoisted(() => ({ calls: [] as any[] }));
+vi.mock('@/lib/normalization', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/normalization')>();
+  return {
+    ...actual,
+    normalizeUserPreferences: (prefs: any) => {
+      handedToAi.calls.push(prefs);
+      return actual.normalizeUserPreferences(prefs);
+    },
+  };
+});
+
 let storedPreferences: Record<string, unknown> = {};
 const alertSettingsUpdate = vi.fn();
 function tableMock(table: string) {
@@ -93,6 +106,7 @@ describe('alert email: the "Why ... fits" box', () => {
   beforeEach(() => {
     for (const level of ['log', 'warn', 'error'] as const) spies.push(vi.spyOn(console, level).mockImplementation(() => {}));
     storedPreferences = { age_preferences: ['adult'] };
+    handedToAi.calls.length = 0;
     dogs = [dog(1, 'Biscuit')];
     alertSettingsUpdate.mockReset();
     ai.configured = true;
@@ -198,5 +212,128 @@ describe('alert email: the "Why ... fits" box', () => {
     await run();
 
     expect(dogFacts()).toContain('large');
+  });
+  const statedPreferences = () => {
+    const prompt = JSON.stringify(ai.runTextResponse.mock.calls[0]);
+    return (prompt.match(/User preferences: ([^\\"]*)/)?.[1] ?? '').split(',').map((item) => item.trim());
+  };
+
+  it.each([
+    ['empty text', ''],
+    ['only spaces', '   \n '],
+    ['null', null],
+    ['a number', 7],
+    ['a list', ['Biscuit is calm.']],
+    ['only punctuation', '... !'],
+    ['only a phrase the checks remove', 'Hypoallergenic.'],
+  ])('leaves the box out when the AI returns %s as its text', async (_name, text) => {
+    ai.runTextResponse.mockResolvedValue(JSON.stringify({ text, cited: ['adult'] }));
+
+    const { body } = await run();
+
+    expect(body).toMatchObject({ sent: 1, errors: 0 });
+    expect(sent().html).toContain('Biscuit');
+    expect(sent().html).not.toMatch(/Why .* fits/);
+    expect(sent().html).not.toContain('Matches your');
+    expect(sent().text).not.toContain('Matches your');
+  });
+
+  it('keeps the box when the checks add a clause to real AI text', async () => {
+    ai.runTextResponse.mockResolvedValue(JSON.stringify({ text: 'Biscuit loves long walks and settles quickly afterwards.', cited: ['adult'] }));
+
+    await run();
+
+    expect(sent().html).toMatch(/<strong>Why Biscuit fits:<\/strong> Biscuit loves long walks/);
+  });
+
+  it('reads every preference stored as a single string as a list of one for the AI', async () => {
+    storedPreferences = { age_preferences: 'adult', size_preferences: 'large', temperament_traits: 'quiet', include_breeds: 'Labrador Retriever', energy_level: ['low'] };
+    aiAnswers();
+
+    const { body } = await run();
+
+    expect(body).toMatchObject({ sent: 1, errors: 0 });
+    expect(statedPreferences()).toEqual(expect.arrayContaining(['adult', 'large', 'quiet', 'low']));
+    // Not spread into letters.
+    for (const item of statedPreferences()) expect(item.length).toBeGreaterThan(1);
+    expect(sent().html).toContain('<strong>Energy:</strong> low');
+  });
+
+  it('escapes markup in a name, a breed and an AI reason, and in the summary', async () => {
+    dogs = [dog(1, 'Bis<b>cuit</b> & "Co"', { breeds: ['Lab<script>alert(1)</script>'] })];
+    storedPreferences = { age_preferences: ['adult'], energy_level: '<i>low</i>', zip_codes: ['11211<u>'] };
+    ai.runTextResponse.mockResolvedValue(JSON.stringify({ text: 'A calm adult <img src=x onerror=alert(1)> who suits you.', cited: ['adult'] }));
+
+    const { body } = await run();
+
+    expect(body).toMatchObject({ sent: 1, errors: 0 });
+    const { html } = sent();
+    expect(html).not.toMatch(/<script>|<b>cuit|<img src=x|<i>low|11211<u>/);
+    expect(html).toContain('Bis&lt;b&gt;cuit&lt;/b&gt; &amp; &quot;Co&quot;');
+    expect(html).toContain('Lab&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('<strong>Energy:</strong> &lt;i&gt;low&lt;/i&gt;');
+    expect(html).toContain('11211&lt;u&gt;');
+  });
+
+  it.each([
+    ['a javascript: address', 'javascript:alert(1)'],
+    ['a data: address', 'data:text/html,<script>alert(1)</script>'],
+    ['text that is not an address', 'not a url" onclick="alert(1)'],
+  ])('does not put %s into a link or an image', async (_name, address) => {
+    dogs = [dog(1, 'Biscuit', { url: address, photos: [address] })];
+    aiAnswers();
+
+    const { body } = await run();
+
+    expect(body).toMatchObject({ sent: 1, errors: 0 });
+    const { html } = sent();
+    expect(html).not.toMatch(/javascript:|data:text|onclick=/);
+    expect(html).not.toContain('<img src');
+    // The button falls back to the subscriber's matches on the site.
+    expect(html).toContain('See your matches on DogYenta');
+  });
+
+  it('keeps an ordinary photo and listing link, with the address escaped', async () => {
+    dogs = [dog(1, 'Biscuit', { url: 'https://shelter.example.org/dogs/1?a=1&b=2', photos: ['https://cdn.example.org/p.jpg?w=1&h=2'] })];
+    aiAnswers();
+
+    await run();
+
+    const { html } = sent();
+    expect(html).toContain('<img src="https://cdn.example.org/p.jpg?w=1&amp;h=2"');
+    expect(html).toMatch(/href="https:\/\/shelter\.example\.org\/dogs\/1\?a=1&amp;b=2&amp;utm_source=email/);
+    expect(html).toContain("View Biscuit's Profile");
+  });
+
+  it.each([
+    ['a single string', { age_preferences: 'adult', size_preferences: 'large', temperament_traits: 'quiet', include_breeds: 'Labrador Retriever', exclude_breeds: 'Husky', energy_level: 'low', zip_codes: '11211' }],
+    ['a list', { age_preferences: ['adult'], size_preferences: ['large'], temperament_traits: ['quiet'], include_breeds: ['Labrador Retriever'], exclude_breeds: ['Husky'], energy_level: ['low'], zip_codes: ['11211'] }],
+  ])('hands the AI step the same preferences whether each is stored as %s', async (_name, stored) => {
+    storedPreferences = stored;
+    aiAnswers();
+
+    const { body } = await run();
+
+    expect(body).toMatchObject({ sent: 1, errors: 0 });
+    expect(handedToAi.calls.at(-1)).toMatchObject({
+      zipCodes: ['11211'], age: ['adult'], size: ['large'], energy: 'low', temperament: ['quiet'],
+      breedsInclude: ['Labrador Retriever'], breedsExclude: ['Husky'],
+    });
+  });
+
+  it.each([
+    ['a number', 7],
+    ['an object', { breed: 'Husky' }],
+    ['null', null],
+  ])('hands the AI step empty lists when a preference is stored as %s', async (_name, value) => {
+    storedPreferences = { age_preferences: value, size_preferences: value, temperament_traits: value, include_breeds: value, exclude_breeds: value, energy_level: value };
+    aiAnswers();
+
+    const { body } = await run();
+
+    expect(body).toMatchObject({ sent: 1, errors: 0 });
+    expect(handedToAi.calls.at(-1)).toMatchObject({ age: [], size: [], temperament: [], breedsInclude: [], breedsExclude: [] });
+    expect(handedToAi.calls.at(-1).energy).toBeUndefined();
   });
 });

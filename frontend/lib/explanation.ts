@@ -314,6 +314,11 @@ export async function generateTop3Reasoning(
     
     const parsed = parseJSONResponse(raw);
     let text = typeof parsed?.text === 'string' ? parsed.text : '';
+    // Empty, or nothing but punctuation and spaces: the AI wrote nothing. Stop here,
+    // before the checks below can add a sentence of their own to it.
+    if (!hasWords(text)) {
+      throw new Error('No reasoning text returned');
+    }
     const cited = Array.isArray(parsed?.cited) ? parsed.cited : [];
     const hasPrefs = (facts.prefs || []).length > 0;
     if (hasPrefs && cited.length === 0) {
@@ -329,6 +334,12 @@ export async function generateTop3Reasoning(
     processed = stripCitationParentheticals(applyDogPronouns(processed, pronouns));
     // Verification and tighten pass (with temperament checking)
     const v = verifyBlurbWithTemperament(processed, facts, dog, { lengthCap: BODY_CAP, hasDescription });
+    // The check appends "Matches your <preference>." when it finds none mentioned.
+    // If that clause is all that is left (the AI's own words were removed as
+    // unsupported), the sentence is the check's, not the AI's: treat it as a failure.
+    if (!hasWords(v.fixed.replace(/\s*Matches your [^.]*\.?\s*$/, ''))) {
+      throw new Error('No reasoning text left after verification');
+    }
     processed = v.fixed;
     const primaryFinal = finalClamp(processed, COPY_MAX.TOP);
     if (debug) {
@@ -580,6 +591,11 @@ export function sanitizeNoPreferenceClaims(text: string): string {
 }
 
 // Results whose text the AI wrote, as opposed to a line built without it.
+/** True when the text has at least one word of two or more letters. */
+function hasWords(text: string): boolean {
+  return /\p{L}{2,}/u.test(text);
+}
+
 const aiWritten = new WeakSet<object>();
 
 /** True only for a result of generateTop3Reasoning whose text was written by the AI. */
