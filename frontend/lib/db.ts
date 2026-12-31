@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { buildDbConnectionConfig } from './db-ssl';
 
 // Singleton pool instance
 let pool: Pool | null = null;
@@ -16,42 +17,25 @@ export function getPool(): Pool {
       throw new Error('Neither POSTGRES_URL nor DATABASE_URL environment variable is set');
     }
 
-    // Parse connection string to extract SSL config
-    const url = new URL(connectionString);
-    const isSupabase = url.hostname.includes('supabase.co');
-    const isProduction = process.env.NODE_ENV === 'production';
-    const isStaging = process.env.VERCEL_ENV === 'preview';
-    
+    // TLS verification is always on for remote databases (see lib/db-ssl.ts).
+    const { connectionString: cleanConnectionString, ssl, hostname } = buildDbConnectionConfig(
+      connectionString,
+      { DATABASE_CA_CERT: process.env.DATABASE_CA_CERT }
+    );
+
     console.log('🔍 Database connection config:', {
-      hostname: url.hostname,
-      isSupabase,
-      isProduction,
-      isStaging,
-      hasConnectionString: !!connectionString,
-      nodeEnv: process.env.NODE_ENV,
-      vercelEnv: process.env.VERCEL_ENV
+      hostname,
+      tls: ssl ? 'verified' : 'off (local database)',
+      customCa: !!(ssl && ssl.ca),
+      vercelEnv: process.env.VERCEL_ENV,
     });
-    
-    // Set Node.js SSL environment variables for Supabase
-    if (isSupabase || isProduction || isStaging) {
-      process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-      console.log('🔍 Set NODE_TLS_REJECT_UNAUTHORIZED=0 for SSL bypass');
-    }
-    
-    // Configure SSL for Supabase/production environments
-    const sslConfig = isSupabase || isProduction || isStaging ? {
-      rejectUnauthorized: false,
-      checkServerIdentity: () => undefined, // Disable hostname verification
-    } : undefined;
-    
-    console.log('🔍 SSL config:', sslConfig);
 
     pool = new Pool({
-      connectionString,
+      connectionString: cleanConnectionString,
       max: 20, // Maximum number of clients in pool
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 2000,
-      ssl: sslConfig,
+      ssl,
     });
 
     // Handle pool errors
