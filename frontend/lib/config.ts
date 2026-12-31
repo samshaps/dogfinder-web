@@ -122,8 +122,6 @@ export const appConfig = {
   emailTokenSecret: isBrowser ? undefined : get('EMAIL_TOKEN_SECRET'),
 
   // Cron
-  cronSecretProd: isBrowser ? undefined : get('CRON_SECRET_PROD', false),
-  cronSecretStaging: isBrowser ? undefined : get('CRON_SECRET_STAGING', false),
   publicBaseUrl: get('NEXT_PUBLIC_BASE_URL', false),
 } as const;
 

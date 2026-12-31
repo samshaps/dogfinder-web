@@ -6,7 +6,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { appConfig } from '@/lib/config';
 import { requireAdminSecret } from '@/lib/api/admin-auth';
 
 export async function POST(request: NextRequest) {
@@ -14,39 +13,28 @@ export async function POST(request: NextRequest) {
     const denied = requireAdminSecret(request);
     if (denied) return denied;
 
-    const isProduction = process.env.VERCEL_ENV === 'production';
+    // The cron route checks CRON_SECRET, so that is the secret to forward.
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret) {
+      console.error('CRON_SECRET is not set; the alert job cannot be triggered');
+      return NextResponse.json({ success: false, error: 'Server misconfiguration' }, { status: 500 });
+    }
 
     console.log('🔄 Manual cron trigger requested');
 
-    // Get the appropriate cron secret based on environment
-    const cronSecret = isProduction 
-      ? appConfig.cronSecretProd 
-      : appConfig.cronSecretStaging;
-
-    // Construct the cron endpoint URL
-    let baseUrl = appConfig.publicBaseUrl;
-    if (!baseUrl) {
-      if (process.env.VERCEL_URL) {
-        baseUrl = `https://${process.env.VERCEL_URL}`;
-      } else if (process.env.NODE_ENV === 'production') {
-        baseUrl = 'https://dogyenta.com';
-      } else {
-        baseUrl = 'http://localhost:3000';
-      }
-    }
+    // Call the cron route on the deployment that received this request.
+    const baseUrl = request.nextUrl.origin;
 
     const cronUrl = `${baseUrl}/api/cron/email-alerts`;
 
     console.log('📡 Calling cron endpoint:', cronUrl);
 
     // Call the cron endpoint with proper authentication
-    const cronAuthHeader = cronSecret ? `Bearer ${cronSecret}` : undefined;
-    
     const response = await fetch(cronUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(cronAuthHeader ? { 'Authorization': cronAuthHeader } : {}),
+        'Authorization': `Bearer ${cronSecret}`,
       },
       cache: 'no-store',
     });
