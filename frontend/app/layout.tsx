@@ -6,6 +6,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProviders } from "@/components/AuthProviders";
 import Navigation from "@/components/Navigation";
 import { appConfig } from "@/lib/config";
+import { rootLayoutMetadata } from "@/lib/seo/site";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -17,13 +18,7 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: "DogYenta",
-    template: "%s | DogYenta",
-  },
-  description: "Find your perfect rescue dog with DogYenta",
-};
+export const metadata: Metadata = rootLayoutMetadata();
 
 export default function RootLayout({
   children,

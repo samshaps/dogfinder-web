@@ -1,0 +1,123 @@
+/**
+ * The site's public address, and whether this deployment may be indexed.
+ * Robots, the sitemap, canonical tags and social tags all read from here.
+ */
+import type { Metadata } from 'next';
+
+/** The address the site is served at today; the bare domain redirects to it. */
+export const DEFAULT_SITE_URL = 'https://www.dogyenta.com';
+
+export const SITE_NAME = 'DogYenta';
+
+/**
+ * True for a host name that cannot be the public site: a local or private
+ * address, or a name that only resolves inside a network.
+ */
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (!host.includes('.') && !host.includes(':')) return true; // a bare machine name
+  if (host.includes(':')) {
+    // IPv6: loopback, unspecified, unique-local (fc00::/7) and link-local (fe80::/10).
+    return host === '::1' || host === '::' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host) || host.startsWith('::ffff:');
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+/**
+ * The site address, without a trailing slash. NEXT_PUBLIC_BASE_URL overrides
+ * the default only when it is an https address on a public host: the
+ * production site is https, so anything else is a local or test value.
+ */
+export function getSiteUrl(): string {
+  const configured = (process.env.NEXT_PUBLIC_BASE_URL ?? '').trim();
+  if (configured) {
+    try {
+      const url = new URL(configured);
+      if (url.protocol === 'https:' && !isPrivateHost(url.hostname)) return url.origin;
+    } catch {
+      // Not an address: fall through to the default.
+    }
+  }
+  return DEFAULT_SITE_URL;
+}
+
+/**
+ * Only the production deployment may be indexed. Staging, previews and local
+ * runs are not: Vercel sets VERCEL_ENV to "production" on production alone.
+ *
+ * The noindex tag on each page is fixed when the site is built, from the
+ * VERCEL_ENV of that build. A build made anywhere that does not set it,
+ * including another host, marks every page noindex. That is deliberate: when
+ * in doubt the site stays out of search engines.
+ */
+export function isIndexable(): boolean {
+  return process.env.VERCEL_ENV === 'production';
+}
+
+/**
+ * The metadata every page inherits from the root layout. It sets no canonical
+ * address: a canonical here would be inherited by every page that does not set
+ * its own, and would tell search engines they are all the home page.
+ */
+export function rootLayoutMetadata(): Metadata {
+  return {
+    metadataBase: new URL(getSiteUrl()),
+    title: { default: SITE_NAME, template: `%s | ${SITE_NAME}` },
+    description: 'Find your perfect rescue dog with DogYenta',
+    // Staging, previews and local runs must not be indexed.
+    ...(isIndexable() ? {} : { robots: { index: false, follow: false } }),
+  };
+}
+
+/** The public pages: the ones in the sitemap, each with its own title and description. */
+export const PUBLIC_PAGES = {
+  home: {
+    path: '/',
+    title: 'Find your perfect rescue dog',
+    description:
+      "Personalized rescue-dog matches for your lifestyle. Because finding your best friend shouldn't feel like a full-time job.",
+  },
+  find: {
+    path: '/find',
+    title: 'Find a rescue dog that fits your life',
+    description:
+      'Tell DogYenta where you live and what you are looking for, and see adoptable rescue dogs near you ranked by how well they match.',
+  },
+  about: {
+    path: '/about',
+    title: 'About',
+    description: 'DogYenta helps people and rescue dogs find their match. How it works and why we built it.',
+  },
+  pricing: {
+    path: '/pricing',
+    title: 'Pricing: free to search, $9.99 a month for alerts',
+    description: 'Search and match with rescue dogs for free. DogYenta Pro adds saved preferences and email alerts for $9.99 a month.',
+  },
+} as const;
+
+export type PublicPage = keyof typeof PUBLIC_PAGES;
+
+/** The full address of a path on the site. */
+export function absoluteUrl(path: string): string {
+  return `${getSiteUrl()}${path === '/' ? '/' : path}`;
+}
+
+/** Title, description and canonical address for one of the public pages. */
+export function publicPageMetadata(page: PublicPage): Metadata {
+  const { path, title, description } = PUBLIC_PAGES[page];
+  return {
+    title,
+    description,
+    alternates: { canonical: absoluteUrl(path) },
+  };
+}
