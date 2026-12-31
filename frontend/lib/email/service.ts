@@ -600,12 +600,23 @@ function escapeHtml(value: string): string {
 const PLACEHOLDER_SHELTER_NAMES = new Set(['unknown shelter', 'local shelter']);
 
 /**
+ * The shelter's name, or null when it is missing or one of the placeholders.
+ * Every place that prints a shelter name must go through this, so a reader is
+ * never shown 'Unknown Shelter' as if it were a real organisation.
+ */
+function realShelterName(dog: EmailDogMatch): string | null {
+  const name = typeof dog.shelter?.name === 'string' ? dog.shelter.name.trim() : '';
+  if (!name || PLACEHOLDER_SHELTER_NAMES.has(name.toLowerCase())) return null;
+  return name;
+}
+
+/**
  * Plain-text line telling the reader how to reach the shelter when a dog has no
  * working listing link. Empty string when there is nothing useful to say.
  */
 function describeShelterContact(dog: EmailDogMatch): string {
   const contact = [dog.shelter.phone, dog.shelter.email].filter(Boolean).join(' · ');
-  const shelterName = dog.shelter.name && !PLACEHOLDER_SHELTER_NAMES.has(dog.shelter.name.trim().toLowerCase()) ? dog.shelter.name : null;
+  const shelterName = realShelterName(dog);
   if (contact) {
     return `Listing link unavailable. Contact ${shelterName || 'the shelter'} directly: ${contact}`;
   }
@@ -631,6 +642,7 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
   const dogUrl = hasListingUrl ? buildUTMUrl(dog.url as string, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
   const ctaLabel = hasListingUrl ? `View ${dog.name}'s Profile →` : 'See your matches on DogYenta →';
   const shelterContact = hasListingUrl ? '' : describeShelterContact(dog);
+  const shelterName = realShelterName(dog);
   
   return `
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" 
@@ -652,9 +664,9 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
             ${distance}${timeAgo ? ' · ' + timeAgo : ''}
           </span>
         </div>
-        ${dog.shelter.name ? `
+        ${shelterName ? `
         <div style="color:#9ca3af;font-size:12px;margin-bottom:12px;">
-          From: ${dog.shelter.name}${distance ? ' · ' + distance.trim() : ''}
+          From: ${escapeHtml(shelterName)}${distance ? ' · ' + distance.trim() : ''}
         </div>` : ''}
         ${dog.reasons?.primary150 ? `
         <div style="background:#f3f4f6;border-radius:8px;padding:12px;margin:12px 0;color:#374151;font-size:14px;line-height:1.5;">
@@ -853,8 +865,9 @@ function generateEmailText(data: EmailTemplateData): string {
     text += `${i+1}. ${dog.name}\n`;
     text += `   ${dog.breeds && dog.breeds.length ? dog.breeds.join(', ') : 'Mixed Breed'}\n`;
     text += `   ${dist}${timeAgo ? ' · ' + timeAgo : ''}\n`;
-    if (dog.shelter.name) {
-      text += `   From: ${dog.shelter.name}${dist ? ' · ' + dist.trim() : ''}\n`;
+    const shelterName = realShelterName(dog);
+    if (shelterName) {
+      text += `   From: ${shelterName}${dist ? ' · ' + dist.trim() : ''}\n`;
     }
     if (dog.reasons?.primary150) {
       text += `   Why: ${dog.reasons.primary150}\n`;

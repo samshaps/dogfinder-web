@@ -238,6 +238,36 @@ describe('email alert cron regressions', () => {
       }
     );
 
+    it.each([
+      ['Unknown Shelter', 'https://happytails.example.org/dogs/rex'],
+      ['Unknown Shelter', null],
+      ['Local Shelter', 'https://happytails.example.org/dogs/rex'],
+      ['  unknown shelter ', null],
+      [undefined, 'https://happytails.example.org/dogs/rex'],
+      [undefined, null],
+    ])('prints no placeholder shelter name anywhere in the email (name %s, link %s)', async (placeholderName, url) => {
+      const match = toEmailDogMatch(apiDog({ name: 'Rex', url, shelter: { name: placeholderName, phone: '555-0100' } }));
+
+      await sendDogMatchAlert(templateData([match]));
+
+      const sent = resendSendMock.mock.calls[0][0];
+      for (const content of [sent.html, sent.text]) {
+        expect(content.toLowerCase()).not.toContain('unknown shelter');
+        expect(content.toLowerCase()).not.toContain('local shelter');
+        expect(content).not.toContain('From:');
+      }
+    });
+
+    it('still shows a real shelter name on the From line', async () => {
+      const match = toEmailDogMatch(apiDog({ shelter: { name: 'Happy Tails Rescue' } }));
+
+      await sendDogMatchAlert(templateData([match]));
+
+      const sent = resendSendMock.mock.calls[0][0];
+      expect(sent.html).toContain('From: Happy Tails Rescue');
+      expect(sent.text).toContain('From: Happy Tails Rescue');
+    });
+
     it('refers to "the shelter" when there is contact info but only a placeholder name', async () => {
       const match = toEmailDogMatch(apiDog({ url: null, shelter: { name: 'Unknown Shelter', phone: '555-0100' } }));
 
