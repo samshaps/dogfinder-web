@@ -19,6 +19,29 @@ export interface SearchDogsParams {
   sort?: 'freshness' | 'distance' | 'age' | 'size';
   page?: number;
   limit?: number;
+  /**
+   * Substring matched against the provider's primary breed label (server-side filter).
+   * Used by the /adopt pages; the interactive search filters breeds itself.
+   */
+  breedKeyword?: string;
+  /**
+   * Lets the provider request take part in Next.js data caching (no `cache: 'no-store'`),
+   * so pages that are regenerated on a timer can call it. The interactive routes leave
+   * this unset and always fetch fresh listings.
+   */
+  allowCaching?: boolean;
+  /**
+   * Skips the request to each dog's listing address. The /adopt pages set this so that
+   * rendering a page never sends requests to shelters' own websites.
+   */
+  skipLinkChecks?: boolean;
+  /** How long to wait for the provider, in milliseconds. Defaults to 20 seconds. */
+  timeoutMs?: number;
+  /**
+   * Fails, instead of answering "no dogs", when a 200 response is not the provider's
+   * usual envelope. Set by callers that store the result.
+   */
+  strictResponse?: boolean;
 }
 
 export interface DogsPage {
@@ -421,6 +444,14 @@ export class RescueGroupsDogProvider implements DogProvider {
       }
     }
 
+    if (params.breedKeyword && params.breedKeyword.trim()) {
+      filters.push({
+        fieldName: 'animals.breedPrimary',
+        operation: 'contains',
+        criteria: params.breedKeyword.trim(),
+      });
+    }
+
     const body: any = {
       data: {
         page: { limit, current: page },
@@ -447,7 +478,7 @@ export class RescueGroupsDogProvider implements DogProvider {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    const timeoutId = setTimeout(() => controller.abort(), params.timeoutMs ?? 20000);
 
     const url = new URL(`${baseUrl}/public/animals/search/available/dogs`);
     url.searchParams.set('include', 'pictures,orgs,breeds');
@@ -457,25 +488,42 @@ export class RescueGroupsDogProvider implements DogProvider {
     url.searchParams.set('fields[orgs]', 'name,adoptionUrl,url,email,phone,city,state'); // email/phone for fallback contact; city/state for location display
     url.searchParams.set('fields[breeds]', 'name');
 
-    const resp = await fetch(url.toString(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/vnd.api+json',
-        Authorization: apiKey,
-      },
-      body: JSON.stringify(body),
-      cache: 'no-store',
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timeoutId));
+    // The timer covers the whole exchange, body included, so a provider that
+    // sends headers and then stalls is still cut off.
+    let json: RescueGroupsSearchResponse;
+    try {
+      const resp = await fetch(url.toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/vnd.api+json',
+          Authorization: apiKey,
+        },
+        body: JSON.stringify(body),
+        ...(params.allowCaching ? {} : { cache: 'no-store' as const }),
+        signal: controller.signal,
+      });
 
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => '');
-      throw new Error(
-        `RescueGroups API error: ${resp.status} ${resp.statusText} ${txt.substring(0, 300)}`,
-      );
+      if (!resp.ok) {
+        const txt = await resp.text().catch(() => '');
+        throw new Error(
+          `RescueGroups API error: ${resp.status} ${resp.statusText} ${txt.substring(0, 300)}`,
+        );
+      }
+
+      json = (await resp.json()) as RescueGroupsSearchResponse;
+    } finally {
+      clearTimeout(timeoutId);
     }
 
-    const json = (await resp.json()) as RescueGroupsSearchResponse;
+    // A caller that stores the result must not store an answer the provider did
+    // not really give: a 200 with a body that is not the provider's envelope.
+    if (params.strictResponse) {
+      const isEnvelope = !!json && typeof json === 'object' && !Array.isArray(json);
+      const hasList = isEnvelope && Array.isArray(json.data);
+      const saysNone = isEnvelope && json.data === undefined && !!json.meta && typeof json.meta === 'object';
+      if (!hasList && !saysNone) throw new Error('RescueGroups API error: unexpected response body');
+    }
+
     const animals = Array.isArray(json.data) ? json.data : [];
 
     const picturesById = new Map<string, any>();
@@ -526,7 +574,7 @@ export class RescueGroupsDogProvider implements DogProvider {
     // Only RescueGroups has the broken-link problem — Petfinder is not validated.
     const validationResults = await Promise.allSettled(
       mapped.map(async (dog): Promise<Dog> => {
-        if (!dog.url) return dog;
+        if (!dog.url || params.skipLinkChecks) return dog;
         const valid = await validateUrl(dog.url);
         if (valid) return dog;
         const shelterName =

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { ADOPT_NOT_FOUND_PATH, isServedAdoptPath } from '@/lib/seo/adopt-paths';
 
 export function middleware(request: NextRequest) {
   const supabaseOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -73,8 +74,12 @@ export function middleware(request: NextRequest) {
     'Content-Security-Policy': contentSecurityPolicy,
   };
 
-  // Create response with security headers
-  const response = NextResponse.next();
+  // An /adopt address that is not a listed page gets the not-found page here,
+  // before any page or image route runs, so made-up addresses cannot fill the
+  // page cache or render share images.
+  const response = isServedAdoptPath(request.nextUrl.pathname)
+    ? NextResponse.next()
+    : NextResponse.rewrite(new URL(ADOPT_NOT_FOUND_PATH, request.url));
   
   // Apply security headers
   Object.entries(securityHeaders).forEach(([key, value]) => {
