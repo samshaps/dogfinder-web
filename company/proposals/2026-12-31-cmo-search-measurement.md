@@ -2,7 +2,7 @@
 
 - **From:** CMO
 - **Date:** 2026-12-31
-- **Status:** proposed
+- **Status:** accepted (host choice and verification need Sam)
 
 ## Target
 T3. It changes no number by itself; it makes T3's numbers exist. "Indexed

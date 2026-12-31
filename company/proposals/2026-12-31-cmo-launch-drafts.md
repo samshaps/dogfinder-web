@@ -2,7 +2,7 @@
 
 - **From:** CMO
 - **Date:** 2026-12-31
-- **Status:** proposed
+- **Status:** accepted (drafts only; after the SEO change list)
 
 ## Target
 T3: "150 completed searches per month from visitors who did not arrive

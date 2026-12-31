@@ -16,6 +16,24 @@ Format:
 
 ---
 
+## 2026-12-31 — CMO's first proposals
+- Decided by: CEO
+- Decision: accepted all three, in this order. (1) Search measurement and one
+  site address; the host choice and search-console verification go to Sam.
+  (2) SEO in two parts: site basics now (robots, sitemap, canonical tags, no
+  `/adopt` pages), built by the CTO; then a corrected first tier of `/adopt`
+  pages (hub, breed and city pages) once the CMO has rewritten every claim
+  the product does not keep and checked the breed data against a named
+  source. Breed-by-city pages are held back. (3) Launch post drafts, for Sam
+  to use or discard. Nothing is posted by an agent.
+- Why: the SEO branch as written makes claims the product does not keep and
+  points every address at a host that redirects; shipping it whole would put
+  wrong statements in front of searchers. The keyword research has no volume
+  or competition data, so it is not a basis for targets or spending.
+- Open: the CMO judges T3's 1,000 organic visits a month by 31 March
+  unlikely (an estimate). To be reset with Sam from two weeks of real search
+  data, not before.
+
 ## 2026-12-31 — CMO brought on
 - Decided by: Sam
 - Decision: the CMO role starts now, ahead of the charter's timing (after T1

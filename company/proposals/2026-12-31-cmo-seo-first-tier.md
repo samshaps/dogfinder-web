@@ -2,7 +2,7 @@
 
 - **From:** CMO
 - **Date:** 2026-12-31
-- **Status:** proposed
+- **Status:** accepted (Part A now; Part B after the CMO change list)
 
 ## Target
 T3: "the `/adopt` SEO pages are live, in the sitemap and indexed by Google".
