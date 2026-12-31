@@ -158,6 +158,18 @@ describe('/api/cron/email-alerts route', () => {
     expect(output).toContain(USER_ID);
   });
 
+  it('keeps addresses out of logs and the response when an error message contains one', async () => {
+    sendDogMatchAlertMock.mockResolvedValueOnce({ success: false, error: `Invalid \`to\` field: ${USER_EMAIL}` });
+    const rejectedBody = JSON.stringify(await (await GET(cronRequest())).json());
+    sendDogMatchAlertMock.mockRejectedValue(new Error(`timeout sending to ${USER_EMAIL}`));
+    const thrownBody = JSON.stringify(await (await GET(cronRequest())).json());
+
+    const output = [...logged, rejectedBody, thrownBody].join('\n');
+    expect(rejectedBody).toContain('[email]');
+    expect(output).not.toContain(USER_EMAIL);
+    expect(output).not.toContain('@');
+  });
+
   it('rejects a request without the cron secret', async () => {
     const response = await GET(cronRequest('wrong'));
     expect(response.status).toBe(401);
