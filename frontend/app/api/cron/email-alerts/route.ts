@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase-auth';
 import { sendDogMatchAlert } from '@/lib/email/service';
+import { toEmailDogMatch } from '@/lib/email/alert-matches';
 import { RATE_LIMITS } from '@/lib/email/config';
 import { appConfig } from '@/lib/config';
 import crypto from 'crypto';
@@ -358,36 +359,7 @@ async function handleCronJob(request: NextRequest) {
             console.log(`⚠️ No AI reasoning for dog ${dogIdStr} (${dog.name || 'unknown'}) - will be omitted from email`);
           }
 
-          // Breeds and photos from normalized Dog
-          const breeds: string[] = Array.isArray(dog.breeds) && dog.breeds.length > 0
-            ? dog.breeds
-            : ['Mixed Breed'];
-
-          const photos: string[] = Array.isArray(dog.photos) ? dog.photos : [];
-
-          return {
-            id: dogIdStr,
-            name: dog.name || 'Unknown',
-            breeds,
-            age: dog.age || 'Unknown',
-            size: dog.size || 'Unknown',
-            energy: 'medium',
-            temperament: Array.isArray(dog.tags) ? dog.tags : [],
-            location: {
-              city: dog.city || '',
-              state: dog.state || '',
-              distanceMi: dog.location?.distanceMi || 0,
-            },
-            photos,
-            reasons: { primary150: aiReason, blurb50: '' },
-            shelter: {
-              name: dog.shelter?.name || 'Local Shelter',
-              email: dog.shelter?.email || undefined,
-              phone: dog.shelter?.phone || undefined,
-            },
-            url: dog.url || '#',
-            publishedAt: dog.publishedAt,
-          };
+          return toEmailDogMatch(dog, aiReason);
         });
 
         // Send email alert with retry logic
@@ -413,6 +385,7 @@ async function handleCronJob(request: NextRequest) {
         
         const emailResult = await sendEmailWithRetry({
           user: {
+            id: (alertSetting as any).user_id,
             name: user.name || 'Dog Lover',
             email: userEmail,
           },
