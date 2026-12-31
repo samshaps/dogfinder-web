@@ -6,7 +6,8 @@ assessment, not a finding.
 
 ## Summary
 
-DogYenta is a finished, live product with no evidence of customers. The
+DogYenta is a finished, live product with no customers: Stripe is live and the
+founder is the only person who has paid. The
 engineering has been done to a high standard for a business at this stage; the
 distribution has not been started. The one piece of growth work that exists has
 sat unmerged for eight weeks. The company's problem is not building, it is
@@ -45,7 +46,8 @@ to this assessment.
 
 - **Traffic:** visitors, sources, searches run (in Umami).
 - **Users:** sign-ups, saved preferences, alert subscribers (in Supabase).
-- **Revenue:** whether Stripe is in live mode, paying subscribers, MRR.
+- **Revenue:** Stripe dashboard figures. Sam confirms Stripe is live and that
+  Sam is the only person who has ever paid, so revenue from customers is zero.
 - **Costs:** monthly spend on Vercel Pro, OpenAI, Supabase, Resend, Upstash.
 - **Email:** deliverability, opens, clicks (in Resend).
 
@@ -55,10 +57,11 @@ Getting these is target T1.
 
 These are the co-founder's observations. They are not decisions.
 
-1. **What is this company for?** Revenue, getting dogs adopted, or a
-   demonstration of product and engineering skill (one doc in `docs/` is
-   written as interview talking points). The answer changes which targets are
-   worth setting and how much money and time to commit.
+1. **What is this company for?** *Answered by Sam, 2026-12-31:* primarily a
+   showcase, secondarily a source of income. A showcase is only convincing
+   with real users and real numbers behind it, so the quarter's question is
+   unchanged, but polish, reliability and a result worth showing now count
+   for more than revenue alone.
 2. **The subscription fights the customer's journey.** Someone looking for a
    dog searches for a few weeks, adopts, and is done. A monthly plan has
    churn built in, and the best outcome for the customer ends the revenue.

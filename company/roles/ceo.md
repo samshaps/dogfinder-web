@@ -29,6 +29,10 @@ Ask, in this order:
 4. Can it be undone?
 5. What is not being done if this is?
 
+The company is a showcase first and a source of income second. Between two
+proposals of similar effect, take the one that leaves a better product and a
+more credible result to show.
+
 Prefer the smallest piece of work that would change what we believe. Reject
 work that is well argued but moves no target, and say so plainly in the log.
 

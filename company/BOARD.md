@@ -48,20 +48,17 @@ Lead with what needs Sam. If nothing does, say so in the first line.
 
 Answers go in DECISIONS.md, then the question is removed from this list.
 
-1. **What is DogYenta for?** Income, adoptions, a showcase, or a mix. This sets
-   how ambitious the targets should be.
-2. **Budget.** A monthly ceiling for running costs, and whether any money is
-   available for paid acquisition in Q1.
-3. **Time.** How much of your attention per week the company can count on. It
+1. **Time.** How much of your attention per week the company can count on. It
    sets how much can wait for your approval.
-4. **Access to the numbers.** Umami, Supabase, Stripe and Resend are not
-   visible to agents today. Read-only access is needed for T1.
-5. **Is Stripe live, and has anyone ever paid?**
-6. **The approval lines in GOVERNANCE.md.** In particular whether the CEO may
+2. **Setting up access.** You have said any agent may have full access. Umami,
+   Supabase, Stripe and Resend still need connecting before T1 can start.
+3. **The approval lines in GOVERNANCE.md.** In particular whether the CEO may
    approve merges to `staging`, and whether anything should be pre-approved.
-7. **The four provisional numbers in TARGETS.md.** Keep, change, or hold until
+4. **The four provisional numbers in TARGETS.md.** Keep, change, or hold until
    the baseline exists.
-8. **The pricing model question** (STATE.md, question 2). Decide now, or let the
+5. **The pricing model question** (STATE.md, question 2). Decide now, or let the
    CEO bring a recommendation by 15 February.
-9. **Loose ends.** Is there any reason the SEO branch from November and PR #6
+6. **Loose ends.** Is there any reason the SEO branch from November and PR #6
    were left unmerged?
+7. **Who the showcase is for.** Employers, clients, investors or a public
+   audience. It decides what a result worth showing looks like.

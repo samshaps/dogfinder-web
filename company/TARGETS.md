@@ -6,9 +6,14 @@ must be revisited once T1 is met.
 
 ## The question this quarter answers
 
-Does anyone outside the founder's circle want DogYenta enough to come back, and
-will any of them pay? Everything below serves that question. If the answer by
-31 March is no, that is a useful result and the board decides what follows.
+DogYenta is first a showcase and second a source of income (DECISIONS.md,
+2026-12-31). A showcase needs proof, so the question is: does anyone outside
+the founder's circle want DogYenta enough to come back, and will any of them
+pay? Everything below serves that question. If the answer by 31 March is no,
+that is a useful result and the board decides what follows.
+
+When income and showcase value pull apart, prefer the option that leaves a
+better product and a more credible result to show.
 
 ## Targets
 
@@ -43,7 +48,8 @@ and failed, monthly running cost.
 **By 31 March.**
 
 - 10 paying customers who are not friends or family *(provisional)*, on
-  whatever pricing model the board has chosen by then.
+  whatever pricing model the board has chosen by then. The baseline is zero:
+  the only payment to date is the founder's.
 - If the board has not settled the model question (STATE.md, question 2) by
   15 February, the CEO brings a recommendation with evidence.
 - Owner: CPO.
@@ -61,8 +67,11 @@ email job that fails daily, wastes the traffic.
 
 ## Constraints
 
-- **Budget:** not yet set. Until the board sets one, no role spends money. This
-  includes paid ads, new paid services and plan upgrades.
+- **Budget:** up to about $500 per experiment, judged on return on ad spend.
+  More is available to scale an experiment that has shown it works. Nothing is
+  pre-approved: each experiment goes to Sam with its budget, stop condition
+  and expected return before any money is spent. Paid experiments wait until
+  T1 is met, because return cannot be measured without the scorecard.
 - **No dark patterns.** Easy cancellation and honest claims about dogs are part
   of the product. The AI guardrails in `docs/AI_SYSTEM_EXPLANATION.md` stay.
 - **User data stays private.** No personal data in analytics, logs, reports or

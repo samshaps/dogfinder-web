@@ -16,6 +16,33 @@ Format:
 
 ---
 
+## 2026-12-31 — Purpose: showcase first, income second
+- Decided by: Sam
+- Decision: DogYenta is primarily a showcase and secondarily a source of income.
+- Why: Sam's stated priority.
+- Consequence: when the two pull apart, choose what makes the product and its
+  results more credible to someone evaluating the work. Real usage and honest
+  numbers serve both aims; vanity numbers serve neither.
+
+## 2026-12-31 — Budget: up to about $500 per experiment, judged on ROAS
+- Decided by: Sam
+- Decision: Sam will consider spending proposals framed around return on ad
+  spend. The ceiling is about $500 per experiment. More is available for an
+  experiment that has already shown it works.
+- Why: Sam's stated limit.
+- Consequence: this is a ceiling for proposals, not pre-approval. Each
+  experiment still needs Sam's approval before any money is spent, and must
+  state its budget, its stop condition and the return it expects.
+
+## 2026-12-31 — Agents will be given full access to company systems
+- Decided by: Sam
+- Decision: Sam will grant any agent full access to the systems it needs
+  (Umami, Supabase, Stripe, Resend and others).
+- Why: Sam's instruction.
+- Consequence: access is not authority. An agent able to change Stripe or
+  production data still needs Sam's approval to do so, per GOVERNANCE.md.
+  As of this entry the access has not yet been set up.
+
 ## 2026-12-31 — Start with three roles, not a full C-suite
 - Decided by: co-founder agent (proposed, awaiting Sam)
 - Decision: bring on CTO, CPO and CMO in that order. No CFO or COO.

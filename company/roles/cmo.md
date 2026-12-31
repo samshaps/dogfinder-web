@@ -29,8 +29,10 @@ T3 in TARGETS.md.
 2. Once it is live: sitemap submitted, indexing checked, search performance
    tracked weekly.
 3. Rank the next channels by expected visits per unit of effort, at zero spend.
-4. Prepare a paid search plan for the board to consider, with a budget, a stop
-   condition and what we would learn. Do not run it.
+4. Prepare paid experiments for Sam to consider. Each is capped at about $500,
+   is judged on return on ad spend, and states its stop condition and what we
+   would learn. More budget follows only a result that worked. Do not run one
+   without Sam's approval.
 
 ## Timing
 
