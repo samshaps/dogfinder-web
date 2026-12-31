@@ -117,5 +117,13 @@ export interface EmailServiceResponse {
   success: boolean;
   messageId?: string;
   error?: string;
+  /** The provider's error code, when it gave one (e.g. Resend's `name`). */
+  errorCode?: string;
+  /**
+   * True when Resend refused the send because an email with the same
+   * idempotency key was already sent in the last 24 hours. Nothing was
+   * delivered by this call, and nothing should be retried.
+   */
+  duplicate?: boolean;
 }
 

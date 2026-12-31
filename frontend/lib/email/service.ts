@@ -7,6 +7,7 @@ import {
   EmailDogMatch
 } from './types';
 import { describeErrorForLog } from './log-safe';
+import { isIdempotencyConflict, DUPLICATE_SEND_CODE } from './send-once';
 import { signUnsubToken } from '@/lib/tokens';
 // Server-side (service role) client. email_events and users are protected by RLS
 // (migrations/1760029096432_enable_rls.sql), so the anon client from '@/lib/supabase'
@@ -22,7 +23,8 @@ import type { Dog as SchemaDog, DogAnalysis, UserPreferences } from '@/lib/schem
  * Send a dog match alert email to a user
  */
 export async function sendDogMatchAlert(
-  templateData: EmailTemplateData
+  templateData: EmailTemplateData,
+  options: { idempotencyKey?: string } = {}
 ): Promise<EmailServiceResponse> {
   try {
     console.log('📧 Sending dog match alert email');
@@ -86,7 +88,10 @@ export async function sendDogMatchAlert(
         { name: 'user', value: templateData.user.email.replace(/[^a-zA-Z0-9]/g, '_') },
         { name: 'matches', value: templateData.matches.length.toString() },
       ],
-    });
+    },
+    // With a key, Resend will not deliver a second email under the same key
+    // for 24 hours (see lib/email/send-once.ts).
+    options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined);
 
     console.log('📥 Resend API response:', {
       hasError: !!result.error,
@@ -95,6 +100,19 @@ export async function sendDogMatchAlert(
     });
 
     if (result.error) {
+      const errorCode = typeof (result.error as any).name === 'string' ? (result.error as any).name : undefined;
+      if (isIdempotencyConflict(errorCode)) {
+        // Not a failed alert: an email under this key has already been sent, or
+        // is being sent by another request. Nothing was delivered by this call.
+        console.warn('⚠️ Resend refused a repeat send for this idempotency key:', errorCode);
+        return {
+          success: false,
+          duplicate: errorCode === DUPLICATE_SEND_CODE,
+          errorCode,
+          error: result.error.message || 'An alert with this idempotency key was already sent',
+        };
+      }
+
       console.error('❌ Email send failed:', describeErrorForLog(result.error));
       await logEmailEvent({
         userId: templateData.user.id,
@@ -113,6 +131,7 @@ export async function sendDogMatchAlert(
       
       return {
         success: false,
+        errorCode,
         error: errorMessage,
       };
     }

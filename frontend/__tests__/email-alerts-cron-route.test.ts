@@ -27,6 +27,10 @@ vi.mock('@/lib/stripe/plan-utils', () => ({ getUserPlan: getUserPlanMock }));
 // Per-test knobs for the mocked alert_settings row and its update result.
 let alertCadence: string = 'daily';
 let alertSettingsUpdateError: { message: string } | null = null;
+// Errors for successive alert_settings updates (first = the claim, second = its release).
+let alertSettingsUpdateErrors: Array<{ message: string } | null> = [];
+// Order of side effects in a run: 'state-write' and 'send'.
+const sideEffects: string[] = [];
 
 const alertSettingsUpdate = vi.fn();
 function tableMock(table: string) {
@@ -40,7 +44,9 @@ function tableMock(table: string) {
       }),
       update: (values: unknown) => {
         alertSettingsUpdate(values);
-        return { eq: () => Promise.resolve({ error: alertSettingsUpdateError }) };
+        sideEffects.push('state-write');
+        const queued = alertSettingsUpdateErrors.length ? alertSettingsUpdateErrors.shift() : undefined;
+        return { eq: () => Promise.resolve({ error: queued === undefined ? alertSettingsUpdateError : queued }) };
       },
     };
   }
@@ -88,6 +94,8 @@ describe('/api/cron/email-alerts route', () => {
     alertSettingsUpdate.mockReset();
     alertCadence = 'daily';
     alertSettingsUpdateError = null;
+    alertSettingsUpdateErrors = [];
+    sideEffects.length = 0;
     getUserPlanMock.mockReset();
     getUserPlanMock.mockResolvedValue({ planType: 'PRO', status: 'active', isPro: true });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -139,7 +147,6 @@ describe('/api/cron/email-alerts route', () => {
 
     expect(response.status).toBe(500);
     expect(body).toMatchObject({ processed: 1, sent: 0, errors: 1 });
-    expect(alertSettingsUpdate).not.toHaveBeenCalled();
     const summaryLine = logged.find((line) => line.includes('email-alerts cron summary'));
     expect(summaryLine).toContain('"ok":false');
     expect(summaryLine).toContain('"errors":1');
@@ -234,17 +241,109 @@ describe('/api/cron/email-alerts route', () => {
     });
   });
 
-  it('reports the run as failed when the sent state cannot be saved', async () => {
-    sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
-    alertSettingsUpdateError = { message: 'permission denied for table alert_settings' };
+  describe('an alert is delivered at most once', () => {
+    const RUN = new Date('2027-01-05T17:00:00Z');
+    const sendOk = () => {
+      sendDogMatchAlertMock.mockImplementation(async () => {
+        sideEffects.push('send');
+        return { success: true, messageId: 'msg_1' };
+      });
+    };
 
-    const response = await GET(cronRequest());
-    const body = await response.json();
+    it('records the dogs as sent before sending, and sends with a key of user id and Eastern date', async () => {
+      vi.useFakeTimers({ now: RUN, toFake: ['Date'] });
+      sendOk();
 
-    expect(response.status).toBe(500);
-    expect(body).toMatchObject({ processed: 1, sent: 1, errors: 1 });
-    expect(body.results[0].status).toBe('sent_state_not_saved');
-    expect(logged.some((line) => line.includes('Failed to update alert settings'))).toBe(true);
+      const body = await (await GET(cronRequest())).json();
+
+      expect(body).toMatchObject({ processed: 1, sent: 1, errors: 0 });
+      expect(sideEffects).toEqual(['state-write', 'send']);
+      expect(alertSettingsUpdate.mock.calls[0][0]).toMatchObject({ last_seen_ids: [101] });
+      expect(alertSettingsUpdate.mock.calls[0][0].last_sent_at_utc).toBe(RUN.toISOString());
+      expect(sendDogMatchAlertMock.mock.calls[0][1]).toEqual({ idempotencyKey: `dog-alert/${USER_ID}/2027-01-05` });
+      expect(sendDogMatchAlertMock.mock.calls[0][1].idempotencyKey).not.toContain('@');
+    });
+
+    it('sends nothing when the sent state cannot be saved first, and reports the run as failed', async () => {
+      sendOk();
+      alertSettingsUpdateError = { message: 'permission denied for table alert_settings' };
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(sendDogMatchAlertMock).not.toHaveBeenCalled();
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ processed: 1, sent: 0, errors: 1 });
+      expect(body.results[0].status).toBe('claim_failed');
+    });
+
+    it('puts the previous state back when the send fails, so the dogs go out on the next run', async () => {
+      sendDogMatchAlertMock.mockResolvedValue({ success: false, error: 'Validation failed: matches.1.url: Invalid url' });
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(500);
+      expect(body.results[0].status).toBe('error');
+      expect(alertSettingsUpdate).toHaveBeenCalledTimes(2);
+      expect(alertSettingsUpdate.mock.calls[1][0]).toEqual({ last_sent_at_utc: null, last_seen_ids: [] });
+    });
+
+    it('puts the previous state back when the send throws', async () => {
+      sendDogMatchAlertMock.mockRejectedValue(new Error('unexpected failure'));
+
+      const body = await (await GET(cronRequest())).json();
+
+      expect(body).toMatchObject({ sent: 0, errors: 1 });
+      expect(alertSettingsUpdate).toHaveBeenCalledTimes(2);
+      expect(alertSettingsUpdate.mock.calls[1][0]).toEqual({ last_sent_at_utc: null, last_seen_ids: [] });
+    });
+
+    it('says so when a failed send cannot be undone in the saved state', async () => {
+      sendDogMatchAlertMock.mockResolvedValue({ success: false, error: 'Resend rejected the request' });
+      alertSettingsUpdateErrors = [null, { message: 'connection lost' }];
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(500);
+      expect(body.results[0].status).toBe('error_claim_not_released');
+      expect(logged.some((line) => line.includes('Could not release the send claim'))).toBe(true);
+    });
+
+    it('uses the same key on every retry of one send', async () => {
+      sendDogMatchAlertMock
+        .mockResolvedValueOnce({ success: false, error: 'Request timeout' })
+        .mockResolvedValueOnce({ success: true, messageId: 'msg_1' });
+
+      const body = await (await GET(cronRequest())).json();
+
+      expect(body).toMatchObject({ sent: 1, errors: 0 });
+      expect(sendDogMatchAlertMock).toHaveBeenCalledTimes(2);
+      const keys = sendDogMatchAlertMock.mock.calls.map((call) => call[1].idempotencyKey);
+      expect(keys[0]).toMatch(/^dog-alert\//);
+      expect(keys[1]).toBe(keys[0]);
+      // One claim, no release.
+      expect(alertSettingsUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not count or retry a send Resend refuses as a repeat, and keeps the dogs marked as sent', async () => {
+      sendDogMatchAlertMock.mockResolvedValue({
+        success: false,
+        duplicate: true,
+        errorCode: 'invalid_idempotent_request',
+        error: 'This idempotency key has already been used',
+      });
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(sendDogMatchAlertMock).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ processed: 1, sent: 0, errors: 0 });
+      expect(body.results[0].status).toBe('duplicate_suppressed');
+      expect(alertSettingsUpdate).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('keeps addresses out of logs and the response when an error message contains one', async () => {
