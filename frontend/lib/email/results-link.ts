@@ -16,6 +16,7 @@ export type EmailSearch = {
   age?: string[];
   size?: string[];
   includeBreeds?: string[];
+  excludeBreeds?: string[];
 };
 
 function cleanList(value: unknown): string[] {
@@ -49,6 +50,8 @@ export function toEmailSearch(raw: unknown): EmailSearch {
   if (size.length) search.size = size;
   const includeBreeds = cleanList(source.includeBreeds);
   if (includeBreeds.length) search.includeBreeds = includeBreeds;
+  const excludeBreeds = cleanList(source.excludeBreeds);
+  if (excludeBreeds.length) search.excludeBreeds = excludeBreeds;
 
   return search;
 }
@@ -73,6 +76,10 @@ export function buildResultsPath(search: EmailSearch | undefined): string {
   if (clean.includeBreeds) {
     params.set('includeBreeds', clean.includeBreeds.join(','));
     params.set('t_breedsInclude', '1');
+  }
+  if (clean.excludeBreeds) {
+    params.set('excludeBreeds', clean.excludeBreeds.join(','));
+    params.set('t_breedsExclude', '1');
   }
   return `/results?${params.toString()}`;
 }
