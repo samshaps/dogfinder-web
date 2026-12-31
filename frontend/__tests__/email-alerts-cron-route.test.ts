@@ -21,19 +21,26 @@ vi.mock('@/lib/email/service', () => ({
 }));
 vi.mock('@/lib/tokens', () => ({ signUnsubToken: () => 'signed-token' }));
 
+const getUserPlanMock = vi.fn();
+vi.mock('@/lib/stripe/plan-utils', () => ({ getUserPlan: getUserPlanMock }));
+
+// Per-test knobs for the mocked alert_settings row and its update result.
+let alertCadence: string = 'daily';
+let alertSettingsUpdateError: { message: string } | null = null;
+
 const alertSettingsUpdate = vi.fn();
 function tableMock(table: string) {
   if (table === 'alert_settings') {
     return {
       select: () => ({
         eq: () => Promise.resolve({
-          data: [{ user_id: USER_ID, enabled: true, cadence: 'daily', last_sent_at_utc: null, last_seen_ids: [] }],
+          data: [{ user_id: USER_ID, enabled: true, cadence: alertCadence, last_sent_at_utc: null, last_seen_ids: [] }],
           error: null,
         }),
       }),
       update: (values: unknown) => {
         alertSettingsUpdate(values);
-        return { eq: () => Promise.resolve({ error: null }) };
+        return { eq: () => Promise.resolve({ error: alertSettingsUpdateError }) };
       },
     };
   }
@@ -79,6 +86,10 @@ describe('/api/cron/email-alerts route', () => {
     }
     sendDogMatchAlertMock.mockReset();
     alertSettingsUpdate.mockReset();
+    alertCadence = 'daily';
+    alertSettingsUpdateError = null;
+    getUserPlanMock.mockReset();
+    getUserPlanMock.mockResolvedValue({ planType: 'PRO', status: 'active', isPro: true });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -91,6 +102,7 @@ describe('/api/cron/email-alerts route', () => {
   afterEach(() => {
     spies.splice(0).forEach((spy) => spy.mockRestore());
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('returns 200 and a clean summary when every alert is sent', async () => {
@@ -156,6 +168,83 @@ describe('/api/cron/email-alerts route', () => {
     expect(output).not.toContain(CRON_SECRET.slice(0, 3));
     expect(output).not.toMatch(/secretLength/i);
     expect(output).toContain(USER_ID);
+  });
+
+  describe('who gets an email', () => {
+    // 17:00 UTC is when the cron runs. 2027-01-04 is a Monday, 2027-01-05 a Tuesday.
+    const MONDAY_RUN = new Date('2027-01-04T17:00:00Z');
+    const TUESDAY_RUN = new Date('2027-01-05T17:00:00Z');
+
+    beforeEach(() => {
+      sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
+    });
+
+    it('does not email a user who is not on Pro, and does not count it as an error', async () => {
+      getUserPlanMock.mockResolvedValue({ planType: 'FREE', status: 'active', isPro: false });
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(getUserPlanMock).toHaveBeenCalledWith(USER_ID);
+      expect(sendDogMatchAlertMock).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ processed: 1, sent: 0, errors: 0 });
+      expect(body.results[0].status).toBe('not_pro');
+    });
+
+    it('does not email when the plan cannot be read, and reports the run as failed', async () => {
+      getUserPlanMock.mockResolvedValue(null);
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(sendDogMatchAlertMock).not.toHaveBeenCalled();
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ sent: 0, errors: 1 });
+    });
+
+    it('emails a weekly subscriber on Monday', async () => {
+      vi.useFakeTimers({ now: MONDAY_RUN, toFake: ['Date'] });
+      alertCadence = 'weekly';
+
+      const body = await (await GET(cronRequest())).json();
+
+      expect(body).toMatchObject({ sent: 1, errors: 0 });
+      expect(sendDogMatchAlertMock.mock.calls[0][0].preferences.frequency).toBe('weekly');
+    });
+
+    it('does not email a weekly subscriber on any other day', async () => {
+      vi.useFakeTimers({ now: TUESDAY_RUN, toFake: ['Date'] });
+      alertCadence = 'weekly';
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(sendDogMatchAlertMock).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+      expect(body.results[0].status).toBe('not_due');
+    });
+
+    it('emails a daily subscriber on any day', async () => {
+      vi.useFakeTimers({ now: TUESDAY_RUN, toFake: ['Date'] });
+
+      const body = await (await GET(cronRequest())).json();
+
+      expect(body).toMatchObject({ sent: 1, errors: 0 });
+    });
+  });
+
+  it('reports the run as failed when the sent state cannot be saved', async () => {
+    sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
+    alertSettingsUpdateError = { message: 'permission denied for table alert_settings' };
+
+    const response = await GET(cronRequest());
+    const body = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(body).toMatchObject({ processed: 1, sent: 1, errors: 1 });
+    expect(body.results[0].status).toBe('sent_state_not_saved');
+    expect(logged.some((line) => line.includes('Failed to update alert settings'))).toBe(true);
   });
 
   it('rejects a request without the cron secret', async () => {
