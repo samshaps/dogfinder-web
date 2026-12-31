@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { EmailTemplateDataSchema } from '@/lib/email/types';
 import { summarizeCronRun } from '@/lib/email/cron-summary';
 
 const USER_ID = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b';
@@ -100,11 +101,22 @@ describe('/api/cron/email-alerts route', () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({ processed: 1, sent: 1, errors: 0 });
-    expect(sendDogMatchAlertMock.mock.calls[0][0].user).toMatchObject({ id: USER_ID, email: USER_EMAIL });
+    expect(sendDogMatchAlertMock.mock.calls[0][0].user).toEqual({ id: USER_ID, name: 'Test Adopter', email: USER_EMAIL });
     expect(alertSettingsUpdate).toHaveBeenCalledTimes(1);
     const summaryLine = logged.find((line) => line.includes('email-alerts cron summary'));
     expect(summaryLine).toContain('"ok":true');
     expect(summaryLine).toContain('"sent":1');
+  });
+
+  it('sends a dog with no listing link as url: null, not a placeholder', async () => {
+    sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
+
+    await GET(cronRequest());
+
+    const { matches } = sendDogMatchAlertMock.mock.calls[0][0];
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({ id: '101', name: 'Biscuit', url: null });
+    expect(EmailTemplateDataSchema.safeParse(sendDogMatchAlertMock.mock.calls[0][0]).success).toBe(true);
   });
 
   it('returns 500 when an alert fails to send', async () => {

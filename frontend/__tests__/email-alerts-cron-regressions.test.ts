@@ -53,9 +53,10 @@ const anonClient = {
 };
 
 vi.mock('@/lib/supabase', () => ({ getSupabaseClient: () => anonClient }));
+const getUserPreferencesMock = vi.fn().mockResolvedValue({ zip_codes: ['94110'], radius: 25 });
 vi.mock('@/lib/supabase-auth', () => ({
   getSupabaseClient: () => serviceRoleClient,
-  getUserPreferences: vi.fn().mockResolvedValue(null),
+  getUserPreferences: getUserPreferencesMock,
 }));
 
 /** A dog as returned by /api/dogs. `url` is null when the listing link failed validation. */
@@ -92,6 +93,7 @@ function templateData(matches: EmailTemplateData['matches'], user: Partial<Email
 
 describe('email alert cron regressions', () => {
   let sendDogMatchAlert: typeof import('@/lib/email/service')['sendDogMatchAlert'];
+  let sendTestEmail: typeof import('@/lib/email/service')['sendTestEmail'];
 
   beforeAll(async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://test.supabase.co';
@@ -100,7 +102,7 @@ describe('email alert cron regressions', () => {
     process.env.STRIPE_SECRET_KEY_TEST = 'sk_test';
     process.env.RESEND_API_KEY = 'resend_test_key';
     process.env.EMAIL_TOKEN_SECRET = 'test_email_secret';
-    ({ sendDogMatchAlert } = await import('@/lib/email/service'));
+    ({ sendDogMatchAlert, sendTestEmail } = await import('@/lib/email/service'));
   });
 
   beforeEach(() => {
@@ -215,6 +217,70 @@ describe('email alert cron regressions', () => {
       const row = emailEventsInsert.mock.calls[0][0];
       expect(row.user_id).toBe(USER_ID);
       expect(row.event_type).toBe('alert_failed');
+    });
+  });
+
+  describe('dead-link card wording', () => {
+    it.each(['Unknown Shelter', 'Local Shelter', undefined])(
+      'does not tell the reader to search for the placeholder name %s',
+      async (placeholderName) => {
+        const match = toEmailDogMatch(apiDog({ name: 'Rex', url: null, shelter: { name: placeholderName } }));
+
+        await sendDogMatchAlert(templateData([match]));
+
+        const sent = resendSendMock.mock.calls[0][0];
+        for (const content of [sent.html, sent.text]) {
+          expect(content).not.toContain('Search for Unknown Shelter');
+          expect(content).not.toContain('Search for Local Shelter');
+          expect(content).not.toContain('Contact Unknown Shelter');
+          expect(content).not.toContain('Listing link unavailable');
+        }
+      }
+    );
+
+    it('refers to "the shelter" when there is contact info but only a placeholder name', async () => {
+      const match = toEmailDogMatch(apiDog({ url: null, shelter: { name: 'Unknown Shelter', phone: '555-0100' } }));
+
+      await sendDogMatchAlert(templateData([match]));
+
+      expect(resendSendMock.mock.calls[0][0].text).toContain('Listing link unavailable. Contact the shelter directly: 555-0100');
+    });
+
+    it('names a real shelter that has no contact details', async () => {
+      const match = toEmailDogMatch(apiDog({ name: 'Rex', url: null, shelter: { name: 'Happy Tails Rescue' } }));
+
+      await sendDogMatchAlert(templateData([match]));
+
+      expect(resendSendMock.mock.calls[0][0].text).toContain('Listing link unavailable. Search for Happy Tails Rescue to ask about Rex.');
+    });
+  });
+
+  describe('test email', () => {
+    it('uses stub data only: no user preferences, no listing search, no AI calls', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      getUserPreferencesMock.mockClear();
+
+      const result = await sendTestEmail('someone-else@example.org', USER_EMAIL);
+      vi.unstubAllGlobals();
+
+      expect(result).toEqual({ success: true, messageId: 'msg_123' });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getUserPreferencesMock).not.toHaveBeenCalled();
+      const sent = resendSendMock.mock.calls[0][0];
+      expect(sent.to).toEqual(['someone-else@example.org']);
+      // The user's saved search (zip 94110) must not appear in an email to another address.
+      expect(sent.html).not.toContain('94110');
+      expect(sent.text).not.toContain('94110');
+      expect(sent.html).toContain('Buddy');
+    });
+
+    it('logs the test email event against the user UUID', async () => {
+      await sendTestEmail('someone-else@example.org', USER_EMAIL);
+
+      const row = emailEventsInsert.mock.calls[0][0];
+      expect(row.event_type).toBe('test_email');
+      expect(row.user_id).toBe(USER_ID);
     });
   });
 });
