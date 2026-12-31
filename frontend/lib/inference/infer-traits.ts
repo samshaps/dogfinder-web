@@ -1,4 +1,3 @@
-import { NextRequest, NextResponse } from 'next/server';
 import { runResponse, isOpenAIConfigured } from '@/lib/openai-client';
 
 export type InferredTraits = {
@@ -10,20 +9,21 @@ export type InferredTraits = {
   confidence: number; // 0..1
 };
 
-export async function POST(req: NextRequest) {
-  try {
-    const { description, tags } = await req.json();
+const EMPTY_TRAITS: InferredTraits = { evidence: [], confidence: 0 };
 
-    // Check if OpenAI is configured
-    if (!isOpenAIConfigured()) {
-      console.warn('OpenAI not configured, returning empty traits');
-      return NextResponse.json({
-        evidence: [],
-        confidence: 0
-      } as InferredTraits);
-    }
+/**
+ * Extract traits from one dog's description with the AI provider.
+ *
+ * Server-only, and deliberately not reachable over HTTP: every call spends on
+ * the AI account, so callers decide whether a request is allowed to spend
+ * before they get here.
+ */
+export async function inferTraitsFromText(description: string, tags: string[] | string | undefined): Promise<InferredTraits> {
+  if (!isOpenAIConfigured()) {
+    return { ...EMPTY_TRAITS };
+  }
 
-    const prompt = `You are an adoption trait extractor. Read a dog's description and tags. Extract structured traits supported by text.
+  const prompt = `You are an adoption trait extractor. Read a dog's description and tags. Extract structured traits supported by text.
 
 Return JSON with this schema:
 {
@@ -54,29 +54,24 @@ Tags: ${Array.isArray(tags) ? tags.join(', ') : (tags || '')}
 
 Output JSON only. No prose.`;
 
-    const response = await runResponse({
-      model: 'gpt-4o-mini',
-      messages: [
-        { role: 'system', content: 'You extract dog adoption traits into structured JSON.' },
-        { role: 'user', content: prompt },
-      ],
-      temperature: 0,
-      response_format: { type: 'json_object' },
-      max_tokens: 350,
-    });
+  const response = await runResponse({
+    model: 'gpt-4o-mini',
+    messages: [
+      { role: 'system', content: 'You extract dog adoption traits into structured JSON.' },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0,
+    response_format: { type: 'json_object' },
+    max_tokens: 350,
+  });
 
-    let parsed: InferredTraits;
-    try { 
-      parsed = JSON.parse(response.output_text); 
-    } catch { 
-      parsed = { evidence: [], confidence: 0 } as any; 
-    }
-    if (!parsed.evidence) parsed.evidence = [];
-    if (typeof parsed.confidence !== 'number') parsed.confidence = 0.5;
-    return NextResponse.json(parsed as InferredTraits);
-  } catch (e: any) {
-    return NextResponse.json({ error: e?.message || 'infer-traits failed' }, { status: 500 });
+  let parsed: InferredTraits;
+  try {
+    parsed = JSON.parse(response.output_text);
+  } catch {
+    parsed = { ...EMPTY_TRAITS };
   }
+  if (!parsed.evidence) parsed.evidence = [];
+  if (typeof parsed.confidence !== 'number') parsed.confidence = 0.5;
+  return parsed;
 }
-
-

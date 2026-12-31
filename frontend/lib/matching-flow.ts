@@ -25,7 +25,8 @@ import { COPY_MAX } from './constants/copyLimits';
  */
 export async function processDogMatching(
   userPreferences: UserPreferences,
-  dogs: Dog[]
+  dogs: Dog[],
+  options: { useAi?: boolean | (() => Promise<boolean>) } = {}
 ): Promise<MatchingResults> {
   console.log('🎯 Starting dog matching process for', dogs.length, 'dogs');
   
@@ -53,6 +54,11 @@ export async function processDogMatching(
     };
   }
   
+  // Whether the AI may write the reasons. A caller that has to pay for the answer
+  // passes a function, so it is asked only now: the preferences are valid and
+  // there is at least one dog to write about.
+  const useAi = typeof options.useAi === 'function' ? await options.useAi() : options.useAi;
+
   // Step 4: Load inferred traits if feature flag is enabled (V2)
   let inferredTraitsMap = new Map<string, any>();
   if (isFeatureEnabled('match_use_inferred_traits')) {
@@ -97,7 +103,7 @@ export async function processDogMatching(
     topMatches.map(async (analysis, index) => {
       const dog = topDogs[index];
       try {
-        const reasoning = await generateTop3Reasoning(dog, analysis, effectivePrefs);
+        const reasoning = await generateTop3Reasoning(dog, analysis, effectivePrefs, { useAi });
         return {
           ...analysis,
           reasons: {
@@ -109,7 +115,8 @@ export async function processDogMatching(
         return {
           ...analysis,
           reasons: {
-            primary150: `${dog.name} is a great match based on your preferences.`
+            // Says only what is true when no reason could be written at all.
+            primary150: `${dog.name} is one of your top matches.`
           }
         };
       }
@@ -140,15 +147,15 @@ export async function processDogMatching(
     
     return results;
   } catch (error) {
-    console.error('❌ Matching process failed:', error);
-    console.error('❌ Error stack:', error instanceof Error ? error.stack : 'No stack trace');
+    // Name only: an error's text can carry request data or configuration.
+    console.error('❌ Matching process failed:', error instanceof Error ? error.name : 'unknown error');
     
     // Return empty results on error
     return {
       topMatches: [],
       allMatches: [],
       expansionNotes: [],
-      error: error instanceof Error ? error.message : 'Unknown error occurred'
+      error: 'Matching failed'
     };
   }
 }

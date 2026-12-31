@@ -4,7 +4,7 @@
  */
 
 import { getSupabaseClient } from '../supabase-auth';
-import { InferredTraits } from '@/app/api/infer-traits/route';
+import { InferredTraits } from '@/lib/inference/infer-traits';
 
 /**
  * Store inferred traits for a dog in the database

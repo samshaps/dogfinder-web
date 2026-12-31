@@ -4,7 +4,7 @@
  */
 
 import { Dog } from '../schemas';
-import { InferredTraits } from '@/app/api/infer-traits/route';
+import { InferredTraits, inferTraitsFromText } from '@/lib/inference/infer-traits';
 
 /**
  * Simple hash function for description (works in browser and Node)
@@ -49,27 +49,7 @@ export async function inferDogTraitsBatch(
         const description = dog.rawDescription || '';
         const tags = dog.tags || [];
         
-        // Resolve API URL for server-side calls
-        const apiUrl = typeof window === 'undefined' 
-          ? (() => {
-              const base = process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL || 'http://localhost:3000';
-              const normalized = String(base).startsWith('http') ? String(base) : `https://${base}`;
-              return `${normalized}/api/infer-traits`;
-            })()
-          : '/api/infer-traits';
-        
-        const response = await fetch(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ description, tags }),
-        });
-        
-        if (!response.ok) {
-          console.warn(`Failed to infer traits for dog ${dog.id}: ${response.status}`);
-          return null;
-        }
-        
-        const traits: InferredTraits = await response.json();
+        const traits = await inferTraitsFromText(description, tags);
         return { dogId: dog.id, traits };
       } catch (error) {
         console.warn(`Error inferring traits for dog ${dog.id}:`, error);
