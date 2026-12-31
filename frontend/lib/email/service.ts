@@ -24,7 +24,7 @@ export async function sendDogMatchAlert(
   templateData: EmailTemplateData
 ): Promise<EmailServiceResponse> {
   try {
-    console.log('📧 Sending dog match alert email to:', templateData.user.email);
+    console.log('📧 Sending dog match alert email');
     
     // Validate template data
     const validationResult = EmailTemplateDataSchema.safeParse(templateData);
@@ -66,7 +66,7 @@ export async function sendDogMatchAlert(
     const textContent = generateEmailText(withLink);
     
     // Send email via Resend
-    console.log('📤 Calling Resend API to send alert to:', templateData.user.email);
+    console.log('📤 Calling Resend API to send alert');
     const result = await resend.emails.send({
       from: EMAIL_CONFIG.from,
       to: [templateData.user.email],
@@ -272,7 +272,7 @@ export async function sendTestEmail(
   userEmail: string
 ): Promise<EmailServiceResponse> {
   try {
-    console.log('📧 Sending test email to:', to);
+    console.log('📧 Sending test email');
     
     const resend = getResendClient();
     const client = getSupabaseClient();
