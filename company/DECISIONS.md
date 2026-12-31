@@ -16,6 +16,23 @@ Format:
 
 ---
 
+## 2026-12-31 — Site basics and the first tier of `/adopt` pages merged to `staging`
+- Decided by: CEO, under Sam's instruction that the CEO performs `staging` merges
+- Decision: merged #24 (robots, sitemap, canonical tags, titles; non-production
+  is never indexable) and #25 (hub, city index, 60 breed pages, 84 city
+  pages). Each was independently reviewed and changed on the findings; the
+  CPO accepted the wording and the CMO checked the content against its
+  change list and sources.
+- Evidence: 709 tests pass on the combined branch. On `staging`, with real
+  listings, breed and city pages show dogs; unknown and held-back addresses
+  answer 404; every page is noindex.
+- Known limits: one breed page cannot yet narrow its listings; roughly a
+  fifth to a quarter of cards have no listing link; the breed search looks at
+  one keyword on the primary breed.
+- Not for `main` until Sam has confirmed the listings provider's terms allow
+  these pages, chosen the site address, and checked the base-address setting
+  in production.
+
 ## 2026-12-31 — First forecasts are in; the plan does not reach T3 or T4
 - Decided by: nothing decided; put to the board
 - Finding: the three department forecasts combine to about 525 non-direct
