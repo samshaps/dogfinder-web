@@ -50,6 +50,8 @@ describe('send-once rules', () => {
     expect(claimedButNeverSent(claim, '2027-01-04T17:00:05.000+00:00', now)).toBe(false);
     expect(claimedButNeverSent(claim, '2027-01-04T16:50:00.000+00:00', now)).toBe(false);
     expect(claimedButNeverSent(claim, '2027-01-04T16:40:00.000+00:00', now)).toBe(true);
+    // Still inside the three-day window at two and a half days.
+    expect(claimedButNeverSent('2027-01-03T06:00:00.000+00:00', null, now)).toBe(true);
     // Never sent, or older than the three-day window.
     expect(claimedButNeverSent(null, null, now)).toBe(false);
     expect(claimedButNeverSent('2027-01-01T17:00:03.000+00:00', null, now)).toBe(false);

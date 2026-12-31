@@ -33,6 +33,8 @@ let alertSettingsUpdateResults: Array<{ error?: { message: string } | null }> = 
 let priorState: { last_sent_at_utc: string | null; last_seen_ids: unknown[] } = { last_sent_at_utc: null, last_seen_ids: [] };
 // created_at of the user's latest alert_sent row in email_events, if any.
 let latestAlertSentAt: string | null = null;
+// Error returned by the email_events lookup, if any.
+let emailEventsError: { message: string } | null = null;
 // Users with alerts enabled.
 let alertUserIds: string[] = [];
 // Order of side effects in a run: 'state-write' and 'send'.
@@ -63,7 +65,9 @@ function tableMock(table: string) {
       eq: () => chain,
       order: () => chain,
       limit: () => chain,
-      maybeSingle: () => Promise.resolve({ data: latestAlertSentAt ? { created_at: latestAlertSentAt } : null, error: null }),
+      maybeSingle: () => Promise.resolve(emailEventsError
+        ? { data: null, error: emailEventsError }
+        : { data: latestAlertSentAt ? { created_at: latestAlertSentAt } : null, error: null }),
     };
     return chain;
   }
@@ -114,6 +118,7 @@ describe('/api/cron/email-alerts route', () => {
     alertSettingsUpdateResults = [];
     priorState = { last_sent_at_utc: null, last_seen_ids: [] };
     latestAlertSentAt = null;
+    emailEventsError = null;
     alertUserIds = [USER_ID];
     sideEffects.length = 0;
     getUserPlanMock.mockReset();
@@ -411,6 +416,20 @@ describe('/api/cron/email-alerts route', () => {
       expect(alertSettingsUpdate).toHaveBeenCalledTimes(1);
     });
 
+    it('does not count "in progress elsewhere" as a failed attempt of this run', async () => {
+      // The other request finishes and delivers; the retry is then refused as a repeat.
+      sendDogMatchAlertMock
+        .mockResolvedValueOnce({ success: false, duplicate: false, errorCode: 'concurrent_idempotent_requests', error: 'Another request with the same idempotency key is in progress' })
+        .mockResolvedValueOnce({ success: false, duplicate: true, errorCode: 'invalid_idempotent_request', error: 'This idempotency key has already been used' });
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ sent: 0, errors: 0 });
+      expect(body.results[0].status).toBe('duplicate_suppressed');
+    });
+
     it('reports an error when another request under the same key is still in progress after every retry', async () => {
       sendDogMatchAlertMock.mockResolvedValue({
         success: false,
@@ -496,6 +515,28 @@ describe('/api/cron/email-alerts route', () => {
 
       expect(response.status).toBe(200);
       expect(body).toMatchObject({ sent: 1, errors: 0 });
+    });
+
+    it('still reports a claim that is between two and three days old', async () => {
+      priorState = { last_sent_at_utc: '2027-01-03T06:00:00.000+00:00', last_seen_ids: [7] };
+      latestAlertSentAt = null;
+
+      const body = await (await GET(cronRequest())).json();
+
+      expect(body.results[0].status).toBe('claimed_never_sent');
+    });
+
+    it('still processes the user when the send log cannot be read, and warns', async () => {
+      priorState = { last_sent_at_utc: '2027-01-04T17:00:03.000+00:00', last_seen_ids: [7] };
+      emailEventsError = { message: 'permission denied for table email_events' };
+
+      const response = await GET(cronRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ processed: 1, sent: 1, errors: 0 });
+      expect(body.results.map((r: { status: string }) => r.status)).toEqual(['sent']);
+      expect(logged.some((line) => line.includes('Could not check for a missed alert'))).toBe(true);
     });
 
     it('stays quiet about state older than three days', async () => {
