@@ -61,8 +61,12 @@ export function clientAddress(request: Request): string {
  * address is counted by its /64, the block one connection is normally given,
  * so a host cannot get a fresh allowance by moving to another address in it.
  */
+const VISITOR_KEY_MAX = 64;
+
 export function visitorKey(address: string): string {
-  const value = address.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  // "[addr]:port" and "[addr]" are the address; the key is never longer than a fixed length.
+  const bare = address.trim().toLowerCase().replace(/^\[([^\]]*)\](?::\d+)?$/, '$1');
+  const value = bare.split('%')[0].slice(0, VISITOR_KEY_MAX);
   if (!value.includes(':')) return value || 'unknown';
 
   // IPv4 written as IPv6 (::ffff:203.0.113.7) is the IPv4 address.

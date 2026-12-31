@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { buildFactPack, FACT_LIMITS } from '@/lib/facts';
-import { MatchDogsRequestSchema, REQUEST_LIMITS } from '@/lib/api/match-dogs-request';
+import { parseMatchDogsRequest, REQUEST_LIMITS } from '@/lib/api/match-dogs-request';
 import { normalizeUserPreferences } from '@/lib/normalization';
 
 const prefs = normalizeUserPreferences({ zipCodes: ['10001'], radiusMi: 50, age: ['adult'], temperament: ['quiet'] } as any);
@@ -49,11 +49,16 @@ describe('buildFactPack', () => {
   });
 });
 
-describe('MatchDogsRequestSchema', () => {
+describe('parseMatchDogsRequest', () => {
   const dog = { id: 7, name: 'Buddy', breeds: ['Husky'], age: 'adult', size: 'large', energy: 'high', temperament: ['playful'], location: { distanceMi: 3 } };
+  const parse = (body: unknown) => {
+    const parsed = parseMatchDogsRequest(body);
+    if (!parsed.ok) throw new Error('refused');
+    return parsed;
+  };
 
   it('cuts long values to their limits instead of refusing them', () => {
-    const parsed = MatchDogsRequestSchema.parse({
+    const parsed = parse({
       userPreferences: { zipCodes: ['10001'], guidance: huge, breedsInclude: Array.from({ length: 500 }, () => huge) },
       dogs: [{ ...dog, name: huge, rawDescription: huge, breeds: Array.from({ length: 500 }, () => huge), tags: Array.from({ length: 500 }, () => huge) }],
     });
@@ -70,23 +75,46 @@ describe('MatchDogsRequestSchema', () => {
     expect(JSON.stringify(parsed).length).toBeLessThan(20_000);
   });
 
+  it('cuts the fields it is forgiving about too', () => {
+    const parsed = parse({
+      userPreferences: {},
+      dogs: [{ ...dog, city: huge, url: huge, photos: Array.from({ length: 500 }, () => huge), shelter: { name: huge, email: huge, phone: huge } }],
+    });
+
+    expect(JSON.stringify(parsed).length).toBeLessThan(60_000);
+    expect(parsed.dogs[0].photos!.length).toBe(REQUEST_LIMITS.photosPerDog);
+  });
+
   it('drops keys it does not know', () => {
-    const parsed = MatchDogsRequestSchema.parse({ userPreferences: { zipCodes: [], surprise: huge }, dogs: [{ ...dog, surprise: huge }] });
+    const parsed = parse({ userPreferences: { zipCodes: [], surprise: huge }, dogs: [{ ...dog, surprise: huge, location: { distanceMi: 1, surprise: huge } }] });
 
     expect(JSON.stringify(parsed)).not.toContain('surprise');
   });
 
   it('passes an ordinary request through unchanged', () => {
-    const full = { ...dog, id: '7', rawDescription: 'A friendly dog.', gender: 'Male', photos: ['https://cdn.example.org/a.jpg'], tags: ['playful'], url: null, city: 'Brooklyn', state: 'NY', shelter: { name: 'Happy Tails', email: 'a@example.org', phone: '555-0100' }, hypoallergenic: false, shedLevel: 'med', groomingLoad: 'med', barky: false };
+    const full = { ...dog, id: '7', rawDescription: 'A friendly dog.', gender: 'Male', photos: ['https://cdn.example.org/a.jpg'], tags: ['playful'], city: 'Brooklyn', state: 'NY', shelter: { name: 'Happy Tails', email: 'a@example.org', phone: '555-0100' }, hypoallergenic: false, shedLevel: 'med', groomingLoad: 'med', barky: false };
     const preferences = { zipCodes: ['10001'], radiusMi: 50, age: ['adult'], size: ['large'], energy: 'high', temperament: ['quiet'], touched: { age: true } };
 
-    const parsed = MatchDogsRequestSchema.parse({ userPreferences: preferences, dogs: [full] });
+    const parsed = parse({ userPreferences: preferences, dogs: [full] });
 
     expect(parsed.dogs[0]).toEqual(full);
+    expect(Object.keys(parsed.dogs[0]).sort()).toEqual(Object.keys(full).sort());
     expect(parsed.userPreferences).toEqual(preferences);
+    expect(parsed.droppedDogs).toBe(0);
   });
 
   it('tolerates a dog with fields missing', () => {
-    expect(MatchDogsRequestSchema.safeParse({ userPreferences: {}, dogs: [{ id: '1' }] }).success).toBe(true);
+    expect(parse({ userPreferences: {}, dogs: [{ id: '1' }] }).dogs).toHaveLength(1);
+  });
+
+  it('counts the dogs it leaves out', () => {
+    const parsed = parse({ userPreferences: {}, dogs: [dog, { ...dog, breeds: 'Husky' }, 'nope', { name: 'no id' }] });
+
+    expect(parsed.dogs).toHaveLength(1);
+    expect(parsed.droppedDogs).toBe(3);
+  });
+
+  it.each([null, 'text', [], { dogs: [] }, { userPreferences: {} }, { userPreferences: {}, dogs: Array.from({ length: 201 }, () => dog) }])('refuses a body of the wrong overall shape: %j', (body) => {
+    expect(parseMatchDogsRequest(body).ok).toBe(false);
   });
 });

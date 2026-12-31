@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { processDogMatching, validateMatchingResults } from '@/lib/matching-flow';
 import { UserPreferences, Dog } from '@/lib/schemas';
 import { checkAiBudget } from '@/lib/api/ai-budget';
-import { MatchDogsRequestSchema } from '@/lib/api/match-dogs-request';
+import { parseMatchDogsRequest } from '@/lib/api/match-dogs-request';
 import { isOpenAIConfigured } from '@/lib/openai-client';
 
 // The results page sends the dogs from one search. This is several times that.
@@ -17,9 +17,14 @@ export async function POST(request: NextRequest) {
   try {
     const parseStartTime = Date.now();
     console.log(`[${requestId}] 📥 Parsing request body...`);
-    const body = await request.json();
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid request: the body is not readable JSON' }, { status: 400 });
+    }
     const parseDuration = Date.now() - parseStartTime;
-    console.log(`[${requestId}] 📝 Request body parsed in ${parseDuration}ms, keys:`, Object.keys(body));
+    console.log(`[${requestId}] 📝 Request body parsed in ${parseDuration}ms, keys:`, Object.keys(body ?? {}));
     
     const rawPreferences = body?.userPreferences;
     const rawDogs = body?.dogs;
@@ -47,15 +52,18 @@ export async function POST(request: NextRequest) {
 
     // Nothing from the request is used until it has the expected shape and every
     // value that can reach an AI prompt has been cut to its limit.
-    const parsed = MatchDogsRequestSchema.safeParse({ userPreferences: rawPreferences, dogs: rawDogs });
-    if (!parsed.success) {
+    const parsed = parseMatchDogsRequest({ userPreferences: rawPreferences, dogs: rawDogs });
+    if (!parsed.ok) {
       return NextResponse.json(
         { error: 'Invalid request: userPreferences or dogs are not in the expected form' },
         { status: 400 }
       );
     }
-    const userPreferences = parsed.data.userPreferences as unknown as UserPreferences;
-    const dogs = parsed.data.dogs as unknown as Dog[];
+    const userPreferences = parsed.userPreferences as unknown as UserPreferences;
+    const dogs = parsed.dogs as unknown as Dog[];
+    if (parsed.droppedDogs > 0) {
+      console.warn(`[${requestId}] ${parsed.droppedDogs} dog(s) left out: not in the expected form`);
+    }
 
     console.log('✅ Validation passed');
     // Dev-friendly defaults to avoid empty zipCodes causing validation failures during local testing
@@ -73,16 +81,18 @@ export async function POST(request: NextRequest) {
     const matchingStartTime = Date.now();
     console.log(`[${requestId}] 🔄 Calling processDogMatching for ${dogCount} dogs...`);
     // Ranking never depends on this. A "no" only swaps the written reasons for the stock ones.
-    // The allowance is spent only when an AI call can follow: with no dogs there is
-    // nothing to write about, and with no provider there is nobody to ask.
-    let useAi = false;
-    if (dogs.length > 0 && isOpenAIConfigured()) {
-      const budget = await checkAiBudget(request, 'match-dogs');
-      useAi = budget.allowed;
-      if (!budget.allowed) {
-        console.log(`[${requestId}] AI reasons skipped: ${budget.reason}`);
-      }
-    }
+    // The allowance is spent only when an AI call will follow: the matching step
+    // asks this once the preferences are valid and at least one dog is left to
+    // write about, and it is never asked when there is no provider to call.
+    const useAi = isOpenAIConfigured()
+      ? async () => {
+          const budget = await checkAiBudget(request, 'match-dogs');
+          if (!budget.allowed) {
+            console.log(`[${requestId}] AI reasons skipped: ${budget.reason}`);
+          }
+          return budget.allowed;
+        }
+      : false;
     const results = await processDogMatching(userPreferences, dogs, { useAi });
     const matchingDuration = Date.now() - matchingStartTime;
     console.log(`[${requestId}] ✅ processDogMatching completed in ${matchingDuration}ms`);
