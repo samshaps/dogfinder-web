@@ -25,8 +25,11 @@ import {
  *    `revalidate` (an hour), so a failing page retries at most once an hour.
  *
  * A breed page asks for more dogs than it shows (ADOPT_BREED_FETCH_LIMIT), still in
- * one call, because it then drops dogs whose labels do not match the breed. The
- * provider's total counts those dropped dogs too, so a breed page never shows it.
+ * one call, because it then drops dogs whose labels do not match the breed.
+ *
+ * No page shows a total from the provider. Its count could not be relied on (a city
+ * page on staging showed "24 of 25"), and on a breed page it would count dogs the
+ * page drops. Pages say how many dogs they show, and nothing more.
  *
  * The call goes straight to the listings provider. It does not go through /api/dogs,
  * so it spends no AI allowance, and it sets skipLinkChecks, so it sends nothing to
@@ -39,12 +42,6 @@ export interface AdoptListings {
   /** The dogs to show: at most ADOPT_PAGE_DOG_LIMIT, each with only http(s) links and photos. */
   dogs: Dog[];
   /**
-   * How many dogs the provider says match, or null when the page narrowed the
-   * provider's answer itself: the provider's count would then include dogs the
-   * page does not show.
-   */
-  total: number | null;
-  /**
    * True when the provider returned dogs and none of them matched the page's
    * breed. The page cannot then say that none are listed: there may be some
    * beyond the ones fetched.
@@ -54,17 +51,19 @@ export interface AdoptListings {
 
 interface LoaderArgs {
   breedKeyword?: string;
+  breedExact?: boolean;
   breedSlug?: string;
   zip?: string;
   radius?: number;
 }
 
-async function loadListingsUncached(args: LoaderArgs): Promise<{ dogs: Dog[]; total: number }> {
+async function loadListingsUncached(args: LoaderArgs): Promise<Dog[]> {
   const provider = getActiveDogProvider();
   const page = await provider.searchDogs({
     zip: args.zip,
     radius: args.zip ? args.radius ?? ADOPT_PAGE_RADIUS_MILES : undefined,
     breedKeyword: args.breedKeyword,
+    breedExact: args.breedExact,
     sort: 'freshness',
     page: 1,
     limit: args.breedKeyword ? ADOPT_BREED_FETCH_LIMIT : ADOPT_PAGE_DOG_LIMIT,
@@ -75,12 +74,12 @@ async function loadListingsUncached(args: LoaderArgs): Promise<{ dogs: Dog[]; to
   });
   // Anything but a list of dogs is a failure, and failures are not stored.
   if (!page || !Array.isArray(page.items)) throw new Error('Listings provider gave no list');
-  return { dogs: page.items, total: Number.isFinite(page.total) ? page.total : page.items.length };
+  return page.items;
 }
 
 const loadListingsCached = unstable_cache(
   async (args: LoaderArgs) => loadListingsUncached(args),
-  ['adopt-listings-v2'],
+  ['adopt-listings-v3'],
   { revalidate: ADOPT_LISTINGS_REVALIDATE_SECONDS, tags: ['adopt-listings'] },
 );
 
@@ -100,18 +99,18 @@ export const getAdoptListings = cache(
   async (breed?: BreedEntry, city?: CityEntry): Promise<AdoptListings> => {
     const args: LoaderArgs = {
       breedKeyword: breed?.keyword,
+      breedExact: breed?.searchExact,
       breedSlug: breed?.slug,
       zip: city?.zip,
       radius: city ? ADOPT_PAGE_RADIUS_MILES : undefined,
     };
     try {
-      const { dogs, total } = await loadListingsCached(args);
+      const dogs = await loadListingsCached(args);
       const safe = dogs.map(withSafeAddresses);
       if (!breed) {
         return {
           ok: true,
           dogs: safe.slice(0, ADOPT_PAGE_DOG_LIMIT),
-          total: Math.max(total, safe.length),
           couldNotNarrow: false,
         };
       }
@@ -120,7 +119,6 @@ export const getAdoptListings = cache(
       return {
         ok: true,
         dogs: matching.slice(0, ADOPT_PAGE_DOG_LIMIT),
-        total: null,
         couldNotNarrow: safe.length > 0 && matching.length === 0,
       };
     } catch (error) {
@@ -129,7 +127,7 @@ export const getAdoptListings = cache(
         city: city?.slug,
         error: error instanceof Error ? error.name : 'unknown',
       });
-      return { ok: false, dogs: [], total: null, couldNotNarrow: false };
+      return { ok: false, dogs: [], couldNotNarrow: false };
     }
   },
 );

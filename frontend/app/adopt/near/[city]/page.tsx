@@ -92,10 +92,9 @@ export default async function CityPage({ params }: { params: Promise<Params> }) 
           <h2 id="listings-heading" className="text-2xl font-bold text-slate-900">
             Adoptable dogs near {city.city}
           </h2>
-          {listings.ok && listings.total !== null && listings.dogs.length > 0 && (
-            <p className="caption">
-              Showing {listings.dogs.length} of {listings.total.toLocaleString()} listed
-            </p>
+          {listings.ok && listings.dogs.length > 0 && (
+            // Only what is shown is counted: the provider's total could not be relied on.
+            <p className="caption">Showing {listings.dogs.length} · updated daily</p>
           )}
         </div>
         <AdoptDogGrid

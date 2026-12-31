@@ -385,35 +385,54 @@ describe('fetching listings', () => {
     searchDogs.mockResolvedValue({ items: [...borders, dog({ id: 'a', breeds: ['Collie'] }), dog({ id: 'c', breeds: ['Collie', 'Mixed'] })], total: 4321 });
     const collies = await getAdoptListings(getBreedBySlug('collie')!, undefined);
     expect(collies.dogs.map((d) => d.id)).toEqual(['a', 'c']);
-    expect(collies.total).toBeNull();
+    expect('total' in collies).toBe(false);
+    expect(JSON.stringify(collies)).not.toContain('4321');
     expect(collies.couldNotNarrow).toBe(false);
     expect(breedPageState(collies)).toBe('listed');
 
     searchDogs.mockResolvedValue({ items: Array.from({ length: 50 }, (_, n) => dog({ id: `g${n}`, breeds: ['Beagle'] })), total: 900 });
     const beagles = await getAdoptListings(getBreedBySlug('beagle')!, undefined);
     expect(beagles.dogs).toHaveLength(24);
-    expect(beagles.total).toBeNull();
+    expect('total' in beagles).toBe(false);
   });
 
   it('says it could not narrow, not that there are none, when every dog returned is another breed', async () => {
     searchDogs.mockResolvedValue({ items: Array.from({ length: 50 }, (_, n) => dog({ id: `b${n}`, breeds: ['Border Collie'] })), total: 800 });
     const collies = await getAdoptListings(getBreedBySlug('collie')!, undefined);
-    expect(collies).toEqual({ ok: true, dogs: [], total: null, couldNotNarrow: true });
+    expect(collies).toEqual({ ok: true, dogs: [], couldNotNarrow: true });
     expect(breedPageState(collies)).toBe('failed');
 
     searchDogs.mockResolvedValue({ items: [], total: 0 });
     const whippets = await getAdoptListings(getBreedBySlug('whippet')!, undefined);
-    expect(whippets).toEqual({ ok: true, dogs: [], total: null, couldNotNarrow: false });
+    expect(whippets).toEqual({ ok: true, dogs: [], couldNotNarrow: false });
     expect(breedPageState(whippets)).toBe('listed');
   });
 
-  it('keeps the provider\'s total on a city page, where nothing is filtered out', async () => {
+  it('carries no total from the provider on a city page either', async () => {
     searchDogs.mockResolvedValue({ items: [dog()], total: 312 });
     const result = await getAdoptListings(undefined, getCityBySlug('austin-tx')!);
-    expect(result).toMatchObject({ ok: true, total: 312, couldNotNarrow: false });
+    expect(result).toEqual({ ok: true, dogs: [expect.objectContaining({ id: '1' })], couldNotNarrow: false });
+    expect(JSON.stringify(result)).not.toContain('312');
     expect(cityPageState(result)).toBe('listed');
     searchDogs.mockResolvedValue({ items: [], total: 0 });
     expect(cityPageState(await getAdoptListings(undefined, getCityBySlug('miami-fl')!))).toBe('empty');
+  });
+
+  it('no page prints a total: each says only how many dogs it shows', () => {
+    for (const { file, text } of [...sourceText('app/adopt'), ...sourceText('components/adopt')]) {
+      expect(text, file).not.toMatch(/\.total\b|\} of \{|listed<\/p>/);
+    }
+    expect(readFileSync(path.join(process.cwd(), 'app/adopt/near/[city]/page.tsx'), 'utf8')).toContain('Showing {listings.dogs.length} · updated daily');
+    expect(readFileSync(path.join(process.cwd(), 'app/adopt/[breed]/page.tsx'), 'utf8')).toContain('Showing {listings.dogs.length} · updated daily');
+  });
+
+  it('asks for Collies by exact label, so the answer is not filled with Border Collies; other breeds by keyword', async () => {
+    searchDogs.mockResolvedValue({ items: [dog({ breeds: ['Collie'] })], total: 1 });
+    await getAdoptListings(getBreedBySlug('collie')!, undefined);
+    expect(searchDogs).toHaveBeenLastCalledWith(expect.objectContaining({ breedKeyword: 'Collie', breedExact: true }));
+    await getAdoptListings(getBreedBySlug('beagle')!, undefined);
+    expect(searchDogs.mock.calls[1][0].breedExact).toBeFalsy();
+    expect(BREEDS.filter((b) => b.searchExact).map((b) => b.slug)).toEqual(['collie']);
   });
 
   it('reports a provider failure as not ok, and logs no more than the error\'s name', async () => {
@@ -421,7 +440,7 @@ describe('fetching listings', () => {
     searchDogs.mockRejectedValue(new Error('upstream said: key abc123 rejected'));
     const result = await getAdoptListings(getBreedBySlug('pug')!, undefined);
 
-    expect(result).toEqual({ ok: false, dogs: [], total: null, couldNotNarrow: false });
+    expect(result).toEqual({ ok: false, dogs: [], couldNotNarrow: false });
     expect(breedPageState(result)).toBe('failed');
     expect(cityPageState(result)).toBe('failed');
     expect(JSON.stringify(log.mock.calls)).not.toContain('abc123');
