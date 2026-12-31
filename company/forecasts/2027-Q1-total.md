@@ -32,7 +32,7 @@ generous of the two. The departments are to reconcile this by 5 January.
 | Non-direct visits, quarter | 10 | 525 | 4,820 |
 | Completed searches, quarter | 2 | 121 | 1,756 |
 | New accounts, quarter | 0 | 3 to 4 | 93 |
-| Paying customers at 31 March | 0 | 0 | about 15, before anyone cancels |
+| Paying customers at 31 March | 0 | 0 | about 19, before anyone cancels |
 
 The high case multiplies every department's best case together, which is
 unlikely. It needs a launch post to catch, and the CPO's highest rates.
