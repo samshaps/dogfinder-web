@@ -10,6 +10,7 @@ import { normalizeUserPreferences } from './normalization';
 import { applyFilters } from './filtering';
 import { scoreDog, getTopMatches, sortDogsByScore } from './scoring';
 import { generateTop3Reasoning } from './explanation';
+import { lastResortReason } from './fallback-reason';
 import { getExpansionNotes } from './normalization';
 import { isFeatureEnabled } from './featureFlags';
 import { getInferredTraitsBatch } from './inference/trait-storage';
@@ -116,7 +117,7 @@ export async function processDogMatching(
           ...analysis,
           reasons: {
             // Says only what is true when no reason could be written at all.
-            primary150: `${dog.name} is one of your top matches.`
+            primary150: lastResortReason(dog)
           }
         };
       }

@@ -30,10 +30,15 @@ describe('E2E citation and verification', () => {
     flags: { quietPreferred: true }
   } as any;
 
-  it('patches a "moderate energy" sentence to cite "medium energy"', async () => {
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ reasoning: 'Kid-friendly with moderate energy for calm homes.' }) });
+  // This test used to be named 'patches a "moderate energy" sentence to cite
+  // "medium energy"'. It never exercised that: the fetch it mocks is not called,
+  // no AI provider is configured in tests, and it passed only because the old
+  // built line happened to contain the words "medium energy". It now states what
+  // it actually covers.
+  it('uses the built line, naming the kinds of preference matched, when no AI provider is available', async () => {
     const res = await generateTop3Reasoning(dog, analysis, effectivePrefs);
-    expect(res.primary.toLowerCase()).toContain('medium energy');
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(res.primary).toBe('Cleo matches your energy and temperament preferences.');
   });
 
 });

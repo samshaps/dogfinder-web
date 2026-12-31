@@ -3,6 +3,7 @@ import { Dog, EffectivePreferences, DogAnalysis, Origin } from './schemas';
 import { buildFactPack } from './facts';
 import { verifyBlurb, verifyBlurbWithTemperament } from './verify';
 import { COPY_MAX, COPY_SOFT } from './constants/copyLimits';
+import { buildFallbackReason, lastResortReason } from './fallback-reason';
 import { getMultiBreedTemperaments, TemperamentTrait } from './breedTemperaments';
 import { buildReasoningMessages } from './reasoning-messages';
 import { runTextResponse, isOpenAIConfigured } from './openai-client';
@@ -307,94 +308,15 @@ export async function generateTop3Reasoning(
   } catch (error) {
     console.warn('AI reasoning failed, using fallback:', error);
   }
-  const fb = generateFallbackTop3Reasoning(dog, analysis, effectivePrefs);
-  const debug2 = (() => {
-    if (typeof window !== 'undefined') {
-      try { return new URLSearchParams(window.location.search).get('DEBUG_REASONING') === '1'; } catch { return false; }
-    }
-    return process.env.DEBUG_REASONING === '1';
-  })();
-  if (debug2) {
-    // eslint-disable-next-line no-console
-    console.log('[reasoning] TOP150 final (ai=false):', fb.primary);
+  // The built line is returned exactly as built. It is not passed through the
+  // checks that tidy AI-written text, because those add and remove words.
+  let hasPreferences = false;
+  try {
+    hasPreferences = (buildFactPack(effectivePrefs, dog).prefs || []).length > 0;
+  } catch {
+    return { primary: lastResortReason(dog), additional: [], concerns: [] };
   }
-  let fbProcessed = scrubPII(fb.primary);
-  fbProcessed = sanitizePerspective(fbProcessed);
-  if ((buildFactPack(effectivePrefs, dog).prefs || []).length === 0) {
-    fbProcessed = sanitizeNoPreferenceClaims(fbProcessed);
-  }
-  fbProcessed = stripCitationParentheticals(applyDogPronouns(fbProcessed, pronouns));
-  const hasDescFallback = (dog.rawDescription && sanitizeDescription(dog.rawDescription).length > 0) || false;
-  const v2 = verifyBlurbWithTemperament(fbProcessed, buildFactPack(effectivePrefs, dog), dog, { lengthCap: BODY_CAP, hasDescription: hasDescFallback });
-  return { ...fb, primary: finalClamp(v2.fixed, COPY_MAX.TOP) };
-}
-
-/**
- * Fallback reasoning for Top 3 when AI fails
- */
-function generateFallbackTop3Reasoning(
-  dog: Dog,
-  analysis: DogAnalysis,
-  effectivePrefs: EffectivePreferences
-): { primary: string; additional: string[]; concerns: string[] } {
-  const fp = buildFactPack(effectivePrefs, dog);
-  const hasPrefs = (fp.prefs || []).length > 0;
-  const matchedPrefs = analysis.matchedPrefs.slice(0, 2);
-  
-  let primary: string;
-  if (hasPrefs && matchedPrefs.length > 0) {
-    // Only cite actual matched preferences
-    // Matched preferences are lower-case phrases ("adult age"); the sentence starts with one.
-    const cited = matchedPrefs.join(' and ');
-    primary = `${cited.charAt(0).toUpperCase()}${cited.slice(1)} make this a great match for you.`;
-  } else if (hasPrefs) {
-    // User has preferences but no matches - focus on dog traits
-    const dogTrait = fp.dogTraits.find(t => t.endsWith(' energy') || ['small','medium','large','xl'].includes(t) || t === 'quiet' || t.includes('friendly')) || '';
-    primary = dogTrait ? `A ${dogTrait} ${dog.breeds[0] || 'dog'}.` : `${dog.name} is a wonderful ${dog.breeds[0] || 'dog'}.`;
-  } else {
-    // No user preferences - highlight breed's positive characteristics with engaging descriptions
-    const breedName = dog.breeds[0] || 'dog';
-    // Don't include size when no user preferences are provided
-    
-    // Create breed-specific positive descriptions
-    const breedDescriptions: Record<string, string[]> = {
-      'great pyrenees': ['gentle giants', 'protective', 'calm', 'loyal', 'excellent with families'],
-      'australian shepherd': ['highly intelligent', 'energetic', 'loyal', 'excellent working dogs', 'great with active families'],
-      'golden retriever': ['friendly', 'intelligent', 'loyal', 'great with kids', 'easy to train'],
-      'labrador retriever': ['friendly', 'outgoing', 'loyal', 'great family dogs', 'easy to train'],
-      'german shepherd': ['intelligent', 'loyal', 'protective', 'versatile', 'excellent working dogs'],
-      'border collie': ['highly intelligent', 'energetic', 'loyal', 'excellent herding dogs', 'great for active owners'],
-      'beagle': ['friendly', 'curious', 'great with kids', 'loyal', 'good family dogs'],
-      'poodle': ['intelligent', 'hypoallergenic', 'loyal', 'easy to train', 'great family dogs'],
-      'bulldog': ['calm', 'friendly', 'loyal', 'great apartment dogs', 'good with kids'],
-      'siberian husky': ['energetic', 'friendly', 'loyal', 'beautiful', 'great for active families']
-    };
-    
-    // Find matching breed description
-    const breedKey = breedName.toLowerCase();
-    const breedTraits = breedDescriptions[breedKey] || breedDescriptions[Object.keys(breedDescriptions).find(key => breedKey.includes(key)) || ''] || [];
-    
-    if (breedTraits.length > 0) {
-      // Use the first 2-3 most appealing traits
-      const selectedTraits = breedTraits.slice(0, 2);
-      primary = `A ${breedName} known for being ${selectedTraits.join(' and ')}.`;
-    } else {
-      // Fallback to generic positive description
-      const energy = fp.dogTraits.find(t => t.endsWith(' energy'))?.replace(' energy', '') || '';
-      const temperament = fp.dogTraits.find(t => t.includes('friendly') || t.includes('calm') || t.includes('loyal')) || '';
-      
-      if (energy && temperament) {
-        primary = `A ${breedName} known for being ${energy} and ${temperament}.`;
-      } else if (energy) {
-        primary = `A ${breedName} with ${energy} energy and great potential.`;
-      } else if (temperament) {
-        primary = `A ${breedName} known for being ${temperament}.`;
-      } else {
-        primary = `A wonderful ${breedName} with great potential.`;
-      }
-    }
-  }
-  return { primary: primary.substring(0, COPY_MAX.TOP), additional: [], concerns: [] };
+  return { primary: buildFallbackReason(dog, analysis, hasPreferences), additional: [], concerns: [] };
 }
 
 /**
