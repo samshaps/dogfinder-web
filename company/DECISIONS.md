@@ -16,6 +16,29 @@ Format:
 
 ---
 
+## 2026-12-31 — Second review of the alert email stack (PRs #8, #9, #12, #13, #11)
+- Decided by: CEO
+- Decision: three fixes before anything reaches `staging`: placeholder shelter
+  names still printed in each card's "From:" line (#8), an email address still
+  logged by the email service (#9), and a test in #11 that fails once #8 is
+  merged. One piece of new work before promotion to `main`: an idempotency key
+  on each alert send, so a failed state update or a retried request cannot
+  deliver the same email twice.
+- Decision: the stack is promoted to `main` together or not at all. #8 and #9
+  without #12 would email non-Pro users and send weekly subscribers a daily
+  email. #6 never merges without #11. Merge commits only; squashing conflicts.
+- Decision: a weekly subscriber whose Monday run fails waits a week. Accepted
+  as it is: the dogs are not lost, and a catch-up rule adds risk of duplicates.
+- Decision: accepted the CTO's proposal (PR #13) to send the test email only to
+  the signed-in user's own address, three per hour. Sending branded mail to
+  arbitrary addresses risks the reputation of the domain alerts are sent from.
+- Why: findings of an independent reviewer who rendered the emails, ran the
+  suites and confirmed the tests catch seven deliberate breakages.
+- For Sam or the CPO: whether past-due, unpaid and incomplete subscriptions
+  should receive alerts; the unsubscribe link also cancelling the Stripe
+  subscription; "12pm Eastern" on the settings screen when the run lands at
+  1pm in daylight time.
+
 ## 2026-12-31 — PR #8 held for changes after independent review
 - Decided by: CEO
 - Decision: PR #8 (email alert job fix) does not go to `staging` until two
