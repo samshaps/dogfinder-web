@@ -19,6 +19,11 @@ export interface BreedEntry {
   keyword: string;
   /** Additional substrings that should also count as this breed. */
   aliases?: string[];
+  /**
+   * Ask the provider for this exact primary breed label, not every label that
+   * contains the keyword. Set where the keyword sits inside another breed's name.
+   */
+  searchExact?: boolean;
   /** Substrings that disqualify a label even if it matches (e.g. "Border" for Collie). */
   exclude?: string[];
   /** Lowercase key into BREED_TEMPERAMENT_MAP, when one exists. */
@@ -968,6 +973,7 @@ export const BREEDS: BreedEntry[] = [
     name: 'Collie',
     plural: 'Collies',
     keyword: 'Collie',
+    searchExact: true,
     exclude: ['Border'],
     size: 'large',
     energy: 'medium',

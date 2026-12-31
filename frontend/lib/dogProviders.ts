@@ -25,6 +25,12 @@ export interface SearchDogsParams {
    */
   breedKeyword?: string;
   /**
+   * Asks for dogs whose primary breed label is exactly breedKeyword, instead of
+   * containing it. For a breed whose name sits inside another's ("Collie" in
+   * "Border Collie").
+   */
+  breedExact?: boolean;
+  /**
    * Lets the provider request take part in Next.js data caching (no `cache: 'no-store'`),
    * so pages that are regenerated on a timer can call it. The interactive routes leave
    * this unset and always fetch fresh listings.
@@ -447,7 +453,7 @@ export class RescueGroupsDogProvider implements DogProvider {
     if (params.breedKeyword && params.breedKeyword.trim()) {
       filters.push({
         fieldName: 'animals.breedPrimary',
-        operation: 'contains',
+        operation: params.breedExact ? 'equals' : 'contains',
         criteria: params.breedKeyword.trim(),
       });
     }

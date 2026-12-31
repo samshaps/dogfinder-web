@@ -69,6 +69,13 @@ describe('the /adopt request', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[1][1].body)).data.page.limit).toBe(50);
   });
 
+  it('asks for the exact label when told to', async () => {
+    await provider().searchDogs({ ...adoptCall, breedKeyword: 'Collie', breedExact: true });
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(body.data.filters).toContainEqual({ fieldName: 'animals.breedPrimary', operation: 'equals', criteria: 'Collie' });
+    expect(JSON.stringify(body)).not.toContain('contains');
+  });
+
   it('sends no breed filter when no breed is asked for, and a radius when a ZIP code is', async () => {
     await provider().searchDogs({ ...adoptCall, breedKeyword: undefined, zip: '78701', radius: 50, limit: 24 });
     const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
