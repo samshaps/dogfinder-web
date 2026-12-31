@@ -16,6 +16,27 @@ Format:
 
 ---
 
+## 2026-12-31 — Combined review of PRs #16 to #20; further accepted work
+- Decided by: CEO, with CPO acceptance of user-visible changes
+- Decision: #16 (tidy-up), #18 (email send-backs), #19 (hide settings with no
+  effect) and #20 (excluded breeds respected in alerts) are reviewed, accepted
+  by the CPO and ready for `staging`. #17 (limits on paid AI use) is held for
+  changes: bound the size of each request as well as the count, degrade
+  rather than error on a misconfigured store, lower per-visitor daily limits
+  so one visitor cannot use the whole site's daily allowance, and spend
+  allowance only when an AI call will be made.
+- Decision: #20 is required before promotion. An alert could include a dog of
+  a breed the subscriber had excluded, under a summary saying it was excluded.
+- Decision: accepted the CPO's specification for the text shown when no AI
+  reason is available (#21): built only from what the scoring matched, never
+  from what the visitor asked for, and never patched after the fact. In the
+  alert email the reason box is left out when the AI wrote nothing (#22), and
+  a missing size or energy level is no longer filled in as "medium".
+- Why: independent review with deliberate breakages, and the CPO's reading of
+  real rendered output. The old fallback text could claim a match the scoring
+  had not found.
+- Logged, not scheduled: see the CTO and CPO reports in `reports/`.
+
 ## 2026-12-31 — Board updates to Sam are to be brief
 - Decided by: Sam
 - Decision: updates to Sam are a line of status and a short list of what
