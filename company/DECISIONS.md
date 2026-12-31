@@ -16,6 +16,13 @@ Format:
 
 ---
 
+## 2026-12-31 — Targets and governance ratified
+- Decided by: Sam
+- Decision: TARGETS.md and GOVERNANCE.md are in force as written.
+- Why: Sam's ratification after review.
+- Revisit: the provisional numbers in T3 and T4, once the first scorecard gives
+  a baseline.
+
 ## 2026-12-31 — `company/` stays in the public repository for now
 - Decided by: Sam
 - Decision: keep these files in the public repository.
@@ -69,14 +76,14 @@ Format:
   As of this entry the access has not yet been set up.
 
 ## 2026-12-31 — Start with three roles, not a full C-suite
-- Decided by: co-founder agent (proposed, awaiting Sam)
+- Decided by: co-founder agent (ratified by Sam 2026-12-31)
 - Decision: bring on CTO, CPO and CMO in that order. No CFO or COO.
 - Why: a role with a title produces proposals whether or not the business needs
   them. There is no revenue or spend to manage yet, and the CEO can cover both.
 - Revisit: when there is monthly revenue or an approved budget to manage.
 
 ## 2026-12-31 — Fix and measure before growing
-- Decided by: co-founder agent (proposed, awaiting Sam)
+- Decided by: co-founder agent (ratified by Sam 2026-12-31)
 - Decision: T1 (numbers) and T2 (reliability) come before T3 and T4.
 - Why: the daily email job fails every run and no usage numbers are visible.
   Traffic sent now could not be measured or served properly.

@@ -1,8 +1,7 @@
 # Targets — Q1 2027 (1 January to 31 March)
 
-**Status: PROPOSED.** Drafted by the co-founder agent. Not in force until Sam
-ratifies them; numbers marked *(provisional)* were set without a baseline and
-must be revisited once T1 is met.
+**Status: RATIFIED by Sam on 2026-12-31.** Numbers marked *(provisional)* were
+set without a baseline and must be revisited once T1 is met.
 
 ## The question this quarter answers
 

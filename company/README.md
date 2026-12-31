@@ -4,8 +4,8 @@ This folder is the company's memory. Agents do not remember anything between
 sessions, so anything that matters has to be written here: what we are trying to
 achieve, who owns what, what was decided and why.
 
-**Status: DRAFT v0.1 (2026-12-31).** Written by the co-founder agent for Sam's
-review. Nothing here is ratified until Sam says so; open points are listed in
+**Status: v1.0, ratified by Sam on 2026-12-31.** Drafted by the co-founder
+agent. Points still open are listed in
 [BOARD.md](BOARD.md#open-questions-for-sam).
 
 ## Read in this order

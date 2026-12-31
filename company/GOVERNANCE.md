@@ -1,7 +1,7 @@
 # Governance
 
-**Status: PROPOSED.** The approval lines below are the co-founder agent's
-recommendation. Sam can move any of them.
+**Status: RATIFIED by Sam on 2026-12-31.** Sam can move any of the approval
+lines below at any time.
 
 ## Principle
 
