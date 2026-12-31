@@ -21,7 +21,6 @@ export default function EmailAlertSettings({ className = '' }: EmailAlertSetting
   } = useEmailAlerts();
 
   const [showTestEmail, setShowTestEmail] = useState(false);
-  const [testEmail, setTestEmail] = useState('');
   const [testEmailLoading, setTestEmailLoading] = useState(false);
   const [testEmailResult, setTestEmailResult] = useState<{ success: boolean; message: string; messageId?: string; resendDashboardUrl?: string } | null>(null);
 
@@ -42,20 +41,17 @@ export default function EmailAlertSettings({ className = '' }: EmailAlertSetting
   };
 
   const handleSendTestEmail = async () => {
-    if (!testEmail.trim()) return;
-
     setTestEmailLoading(true);
     setTestEmailResult(null);
 
     try {
-      const response = await sendTestEmail(testEmail.trim());
+      const response = await sendTestEmail();
       setTestEmailResult({ 
         success: true, 
         message: 'Test email sent successfully!',
         messageId: (response as any)?.resendMessageId || (response as any)?.messageId,
         resendDashboardUrl: (response as any)?.resendDashboardUrl,
       });
-      setTestEmail('');
       setShowTestEmail(false);
     } catch (error) {
       setTestEmailResult({ 
@@ -352,27 +348,13 @@ export default function EmailAlertSettings({ className = '' }: EmailAlertSetting
               </button>
             ) : (
               <div className="space-y-4 p-4 bg-blue-50 rounded-lg border border-blue-200">
-                <div>
-                  <label htmlFor="test-email-input" className="block text-sm font-medium text-gray-700 mb-2">
-                    Test Email Address
-                  </label>
-                  <input
-                    id="test-email-input"
-                    type="email"
-                    value={testEmail}
-                    onChange={(e) => setTestEmail(e.target.value)}
-                    placeholder="Enter email address to test"
-                    className="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm"
-                    aria-describedby="test-email-help"
-                  />
-                  <p id="test-email-help" className="mt-1 text-xs text-gray-500">
-                    We'll send a test email with your current settings
-                  </p>
-                </div>
+                <p id="test-email-help" className="text-sm text-gray-700">
+                  We&apos;ll send a sample alert to your account email address.
+                </p>
                 <div className="flex items-center gap-3">
                   <button
                     onClick={handleSendTestEmail}
-                    disabled={testEmailLoading || !testEmail.trim()}
+                    disabled={testEmailLoading}
                     className="inline-flex items-center gap-2 px-4 py-2 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
                   >
                     {testEmailLoading ? (
@@ -390,7 +372,6 @@ export default function EmailAlertSettings({ className = '' }: EmailAlertSetting
                   <button
                     onClick={() => {
                       setShowTestEmail(false);
-                      setTestEmail('');
                       setTestEmailResult(null);
                     }}
                     className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-lg shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all duration-200"

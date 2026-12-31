@@ -4,6 +4,8 @@ import { getSupabaseClient } from '@/lib/supabase-auth';
 import { EmailAlertPreferencesSchema } from '@/lib/email/types';
 import { getStripeServer } from '@/lib/stripe/config';
 import { sendTestEmail } from '@/lib/email/service';
+import { checkRateLimit } from '@/lib/api/rate-limit';
+import { resolveTestEmailRecipient, testEmailRateLimit } from '@/lib/email/test-email-policy';
 import { appConfig } from '@/lib/config';
 import { getUserPlan } from '@/lib/stripe/plan-utils';
 
@@ -163,22 +165,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
     const url = new URL(request.url);
     const action = url.searchParams.get('action');
 
     // Handle test email action
     if (action === 'test') {
-      const { testEmail } = body;
-      
-      if (!testEmail) {
-        return NextResponse.json(
-          { error: 'Test email address is required' },
-          { status: 400 }
-        );
+      // A test email only ever goes to the signed-in user's own address.
+      const recipient = resolveTestEmailRecipient(session.user.email, body?.testEmail);
+      if (!recipient.ok) {
+        return NextResponse.json({ error: recipient.error }, { status: 400 });
       }
 
-      const result = await sendTestEmail(testEmail, session.user.email);
+      const limit = await checkRateLimit(request, testEmailRateLimit(session.user.email));
+      if (!limit.allowed) {
+        const response = NextResponse.json(
+          { error: limit.error?.message || 'Too many test emails. Please try again later.' },
+          { status: 429 }
+        );
+        if (limit.info.retryAfter) {
+          response.headers.set('Retry-After', limit.info.retryAfter.toString());
+        }
+        return response;
+      }
+
+      const result = await sendTestEmail(recipient.recipient, session.user.email);
       
       if (!result.success) {
         return NextResponse.json(
