@@ -85,6 +85,7 @@ export const EmailTemplateDataSchema = z.object({
       age: z.array(z.string()).optional(),
       size: z.array(z.string()).optional(),
       includeBreeds: z.array(z.string()).optional(),
+      excludeBreeds: z.array(z.string()).optional(),
     }).optional(),
   }),
   matches: z.array(z.object({

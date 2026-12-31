@@ -3,6 +3,7 @@ import { getSupabaseClient } from '@/lib/supabase-auth';
 import { sendDogMatchAlert, type AlertSendReuse } from '@/lib/email/service';
 import { toEmailDogMatch } from '@/lib/email/alert-matches';
 import { toEmailSearch } from '@/lib/email/results-link';
+import { dropExcludedBreeds, toExcludedBreeds } from '@/lib/email/excluded-breeds';
 import { summarizeCronRun } from '@/lib/email/cron-summary';
 import { checkPlanAllowsAlerts, isDueByCadence, normalizeCadence } from '@/lib/email/send-rules';
 import { getUserPlan } from '@/lib/stripe/plan-utils';
@@ -409,7 +410,16 @@ async function handleCronJob(request: NextRequest) {
         // Filter dogs that are new or updated since last send
         // New: not in last_seen_ids
         // Updated: published_at > cutoffDate (if available)
-        const newOrUpdatedDogs = dogsResponse.dogs.filter((dog: any) => {
+        // Drop excluded breeds first, before anything is counted, chosen or recorded.
+        // An excluded dog is then never emailed and never marked as seen, so it can
+        // still arrive as new if the subscriber later removes the exclusion.
+        const excludedBreeds = toExcludedBreeds((preferences as any)?.exclude_breeds);
+        const allowedDogs = dropExcludedBreeds(dogsResponse.dogs as any[], excludedBreeds);
+        if (allowedDogs.length < dogsResponse.dogs.length) {
+          console.log(`ℹ️ Dropped ${dogsResponse.dogs.length - allowedDogs.length} dog(s) of excluded breeds for user ${userRef}`);
+        }
+
+        const newOrUpdatedDogs = allowedDogs.filter((dog: any) => {
           const isNew = !lastSeenIds.includes(dog.id);
           const isUpdated = dog.published_at && new Date(dog.published_at) > cutoffDate;
           return isNew || isUpdated;
@@ -528,7 +538,7 @@ async function handleCronJob(request: NextRequest) {
             // Spread all other preference fields for email template
             ...preferences,
             // The search this run made, so links in the email open the same area.
-            search: toEmailSearch(searchParams),
+            search: toEmailSearch({ ...searchParams, excludeBreeds: excludedBreeds }),
           },
           matches: emailMatches,
           unsubscribeUrl: `${appConfig.publicBaseUrl || 'https://dogyenta.com'}/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`,
