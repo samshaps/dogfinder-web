@@ -36,7 +36,9 @@ const defaultPreferences = {
   temperament_traits: ['friendly'],
 };
 const getUserPreferencesMock = vi.fn().mockResolvedValue({ ...defaultPreferences });
+// The email service uses the server-side (service role) client from supabase-auth
 vi.mock('@/lib/supabase-auth', () => ({
+  getSupabaseClient: getSupabaseClientMock,
   getUserPreferences: getUserPreferencesMock,
 }));
 
@@ -75,6 +77,7 @@ function setupSupabaseMocks() {
   const usersSelect = vi.fn().mockReturnValue({
     eq: vi.fn().mockReturnValue({
       single: usersSingle,
+      maybeSingle: usersSingle,
     }),
   });
 

@@ -56,13 +56,19 @@ export interface EmailDogMatch {
     email?: string;
     phone?: string;
   };
-  url: string;
+  // null/undefined when the shelter's listing link failed validation upstream
+  // (lib/dogProviders.ts nulls dead links). The template then falls back to
+  // shelter contact details instead of a listing button.
+  url?: string | null;
   publishedAt?: string; // ISO datetime string for "Posted X hours ago"
 }
 
 // Email template data schema with validation
 export const EmailTemplateDataSchema = z.object({
   user: z.object({
+    // users.id. Optional so older callers still work, but the cron always sets it
+    // so email_events rows never depend on an email -> id lookup.
+    id: z.string().uuid().optional(),
     name: z.string().min(1, 'User name is required'),
     email: z.string().email('Valid email is required'),
   }),
@@ -94,7 +100,9 @@ export const EmailTemplateDataSchema = z.object({
       email: z.string().email().optional(),
       phone: z.string().optional(),
     }),
-    url: z.string().url(),
+    // A dog can legitimately have no working listing link (see EmailDogMatch.url).
+    // When a link is present it must still be a real URL: '#' or '' are rejected.
+    url: z.string().url().nullable().optional(),
   })).min(1, 'At least one match is required'),
   unsubscribeUrl: z.string().url('Valid unsubscribe URL is required'),
   dashboardUrl: z.string().url('Valid dashboard URL is required'),

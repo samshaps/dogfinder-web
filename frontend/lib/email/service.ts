@@ -6,9 +6,11 @@ import {
   EmailEventType,
   EmailDogMatch
 } from './types';
-import { getSupabaseClient } from '@/lib/supabase';
 import { signUnsubToken } from '@/lib/tokens';
-import { getUserPreferences } from '@/lib/supabase-auth';
+// Server-side (service role) client. email_events and users are protected by RLS
+// (migrations/1760029096432_enable_rls.sql), so the anon client from '@/lib/supabase'
+// can neither look up a user by email nor insert an event.
+import { getSupabaseClient, getUserPreferences } from '@/lib/supabase-auth';
 import { appConfig } from '@/lib/config';
 import { getDogPronouns, normalizeDogGender, applyDogPronouns } from '@/lib/utils/pronouns';
 import { generateTop3Reasoning } from '@/lib/explanation';
@@ -33,7 +35,8 @@ export async function sendDogMatchAlert(
       console.error('❌ Email template validation failed:', errorMessage);
       
       await logEmailEvent({
-        userId: templateData.user.email,
+        userId: templateData.user.id,
+        email: templateData.user.email,
         eventType: 'alert_failed',
         metadata: { 
           error: 'Validation failed',
@@ -93,7 +96,8 @@ export async function sendDogMatchAlert(
     if (result.error) {
       console.error('❌ Email send failed:', result.error);
       await logEmailEvent({
-        userId: templateData.user.email, // Using email as userId for now
+        userId: templateData.user.id,
+        email: templateData.user.email,
         eventType: 'alert_failed',
         metadata: { error: result.error },
       });
@@ -115,7 +119,8 @@ export async function sendDogMatchAlert(
     if (!result.data || !result.data.id) {
       console.error('❌ Resend returned success but no message ID:', JSON.stringify(result, null, 2));
       await logEmailEvent({
-        userId: templateData.user.email,
+        userId: templateData.user.id,
+        email: templateData.user.email,
         eventType: 'alert_failed',
         metadata: { error: 'Invalid response from Resend - no message ID' },
       });
@@ -129,7 +134,8 @@ export async function sendDogMatchAlert(
     
     // Log successful email event
     await logEmailEvent({
-      userId: templateData.user.email,
+      userId: templateData.user.id,
+      email: templateData.user.email,
       eventType: 'alert_sent',
       emailProvider: 'resend',
       messageId: result.data?.id,
@@ -148,7 +154,8 @@ export async function sendDogMatchAlert(
     console.error('❌ Email service error:', error);
     
     await logEmailEvent({
-      userId: templateData.user.email,
+      userId: templateData.user.id,
+      email: templateData.user.email,
       eventType: 'alert_failed',
       metadata: { error: error instanceof Error ? error.message : 'Unknown error' },
     });
@@ -590,7 +597,7 @@ export async function sendTestEmail(
     console.log('   4. In development, Resend only sends to verified recipient addresses');
     
     await logEmailEvent({
-      userId: userEmail,
+      email: userEmail,
       eventType: 'test_email',
       emailProvider: 'resend',
       messageId: result.data.id,
@@ -724,7 +731,7 @@ async function sendTestEmailWithStubData(
     console.log('⚠️ IMPORTANT: If you don\'t receive the email, check domain verification in Resend dashboard');
     
     await logEmailEvent({
-      userId: userEmail,
+      email: userEmail,
       eventType: 'test_email',
       emailProvider: 'resend',
       messageId: result.data?.id,
@@ -745,11 +752,20 @@ async function sendTestEmailWithStubData(
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Log email events to the database with enhanced error handling
+ * Log email events to the database.
+ *
+ * email_events.user_id is a UUID foreign key to users.id. Callers pass the
+ * user's id when they have it; otherwise the id is looked up from the email.
+ * If neither yields a UUID the event is stored with user_id NULL (the column is
+ * nullable) so the audit row is kept. An email address is never written to
+ * user_id: that is what produced Postgres error 22P02 on every cron run.
  */
 async function logEmailEvent(event: {
-  userId: string;
+  userId?: string | null;
+  email?: string;
   eventType: EmailEventType;
   emailProvider?: string;
   messageId?: string;
@@ -757,24 +773,26 @@ async function logEmailEvent(event: {
 }): Promise<void> {
   try {
     const client = getSupabaseClient();
-    
-    // First, get the actual user ID from email if needed
-    let userId = event.userId;
-    
-    // If userId looks like an email, resolve to actual user ID
-    if (event.userId.includes('@')) {
-      const { data: userData, error: userError } = await client
-        .from('users' as any)
+
+    let userId: string | null =
+      event.userId && UUID_RE.test(event.userId) ? event.userId : null;
+
+    if (!userId && event.email) {
+      const { data: userData, error: userError } = await (client as any)
+        .from('users')
         .select('id')
-        .eq('email', event.userId)
-        .single();
+        .eq('email', event.email)
+        .maybeSingle();
 
       if (userError) {
-        console.warn(`⚠️ Could not resolve user ID for email ${event.userId}:`, userError.message);
-        // Continue with email as userId for audit purposes
-      } else {
-        userId = (userData as any)?.id || event.userId;
+        console.warn('⚠️ Could not resolve user ID for email event:', userError.message);
+      } else if (userData?.id && UUID_RE.test(String(userData.id))) {
+        userId = String(userData.id);
       }
+    }
+
+    if (!userId) {
+      console.warn(`⚠️ Logging ${event.eventType} email event without a user_id (user could not be resolved)`);
     }
 
     // Sanitize metadata to prevent issues
@@ -794,7 +812,7 @@ async function logEmailEvent(event: {
     if (insertError) {
       console.error('❌ Failed to insert email event:', insertError);
     } else {
-      console.log('📝 Email event logged:', event.eventType, event.userId);
+      console.log('📝 Email event logged:', event.eventType);
     }
   } catch (error) {
     console.error('❌ Failed to log email event:', error);
@@ -901,6 +919,33 @@ function formatTimeAgo(isoString?: string): string {
 }
 
 /**
+ * Escape text for safe inclusion in email HTML
+ */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Plain-text line telling the reader how to reach the shelter when a dog has no
+ * working listing link. Empty string when there is nothing useful to say.
+ */
+function describeShelterContact(dog: EmailDogMatch): string {
+  const contact = [dog.shelter.phone, dog.shelter.email].filter(Boolean).join(' · ');
+  const shelterName = dog.shelter.name && dog.shelter.name !== 'Local Shelter' ? dog.shelter.name : null;
+  if (contact) {
+    return `Listing link unavailable. Contact ${shelterName || 'the shelter'} directly: ${contact}`;
+  }
+  if (shelterName) {
+    return `Listing link unavailable. Search for ${shelterName} to ask about ${dog.name}.`;
+  }
+  return '';
+}
+
+/**
  * Generate a single dog card HTML using table-based layout for email compatibility
  */
 function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['preferences']): string {
@@ -909,7 +954,13 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
   const distance = dog.location.distanceMi ? ` (${Math.round(dog.location.distanceMi)} mi)` : '';
   const timeAgo = formatTimeAgo(dog.publishedAt);
   const prefs = preferences as any;
-  const dogUrl = dog.url ? buildUTMUrl(dog.url, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
+  // A dog may have no working listing link. Then the button goes to the user's
+  // matches on DogYenta and the card shows how to reach the shelter directly,
+  // mirroring the results page fallback.
+  const hasListingUrl = !!dog.url;
+  const dogUrl = hasListingUrl ? buildUTMUrl(dog.url as string, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
+  const ctaLabel = hasListingUrl ? `View ${dog.name}'s Profile →` : 'See your matches on DogYenta →';
+  const shelterContact = hasListingUrl ? '' : describeShelterContact(dog);
   
   return `
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" 
@@ -939,13 +990,17 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
         <div style="background:#f3f4f6;border-radius:8px;padding:12px;margin:12px 0;color:#374151;font-size:14px;line-height:1.5;">
           <strong>Why ${dog.name} fits:</strong> ${dog.reasons.primary150}
         </div>` : ''}
+        ${shelterContact ? `
+        <div style="color:#4a5568;font-size:13px;line-height:1.5;margin:12px 0;">
+          ${escapeHtml(shelterContact)}
+        </div>` : ''}
         <!--[if mso]>
         <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="${dogUrl}" 
                      arcsize="8%" fillcolor="#667eea" stroke="f" 
                      style="height:44px;v-text-anchor:middle;width:260px;margin-top:8px;">
           <w:anchorlock/>
           <center style="color:#ffffff;font-family:Segoe UI, Arial, sans-serif;font-size:16px;font-weight:700;">
-            View ${dog.name}'s Profile →
+            ${ctaLabel}
           </center>
         </v:roundrect>
         <![endif]-->
@@ -953,7 +1008,7 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
         <a href="${dogUrl}" 
            style="display:inline-block;background:#667eea;color:#fff;padding:12px 24px;border-radius:8px;
                   font-weight:700;font-size:16px;text-decoration:none;margin-top:8px;min-height:44px;line-height:44px;text-align:center;">
-          View ${dog.name}'s Profile →
+          ${ctaLabel}
         </a>
         <![endif]>
       </td>
@@ -1122,6 +1177,7 @@ function generateEmailText(data: EmailTemplateData): string {
   matches.forEach((dog: EmailDogMatch, i: number) => {
     const dist = dog.location.distanceMi ? ` (${Math.round(dog.location.distanceMi)} mi)` : '';
     const dogUrl = dog.url ? buildUTMUrl(dog.url, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
+    const shelterContact = dog.url ? '' : describeShelterContact(dog);
     const timeAgo = formatTimeAgo(dog.publishedAt);
     
     text += `${i+1}. ${dog.name}\n`;
@@ -1132,6 +1188,9 @@ function generateEmailText(data: EmailTemplateData): string {
     }
     if (dog.reasons?.primary150) {
       text += `   Why: ${dog.reasons.primary150}\n`;
+    }
+    if (shelterContact) {
+      text += `   ${shelterContact}\n`;
     }
     text += `   ${dogUrl}\n\n`;
   });
