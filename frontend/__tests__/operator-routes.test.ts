@@ -9,20 +9,28 @@ vi.mock('next-auth', () => ({ getServerSession: (...args: unknown[]) => getServe
 const testConnection = vi.fn();
 vi.mock('@/lib/db', () => ({ testConnection: () => testConnection() }));
 
-vi.mock('@/lib/config', () => ({
-  appConfig: { publicBaseUrl: 'http://localhost:3000', cronSecretProd: 'cron-secret', cronSecretStaging: 'cron-secret' },
+const planSync = vi.hoisted(() => ({
+  syncAllPlansWithStripe: vi.fn(),
+  findPlanMismatches: vi.fn(),
+  validatePlanConsistency: vi.fn(),
 }));
+vi.mock('@/lib/stripe/plan-sync', () => planSync);
 
 import { requireAdminSecret } from '@/lib/api/admin-auth';
 import { POST as triggerCron } from '@/app/api/trigger-cron/route';
 import * as triggerCronRoute from '@/app/api/trigger-cron/route';
 import { GET as health } from '@/app/api/health/route';
+import { POST as syncPlans } from '@/app/api/admin/sync-plans/route';
 
 const API_DIR = path.join(__dirname, '..', 'app', 'api');
 const ADMIN_SECRET = 'admin-secret-for-tests';
 
-function request(headers: Record<string, string> = {}) {
-  return new NextRequest('http://localhost:3000/api/trigger-cron', { method: 'POST', headers });
+function request(headers: Record<string, string> = {}, path = '/api/trigger-cron', body?: unknown) {
+  return new NextRequest(`https://staging.example.test${path}`, {
+    method: 'POST',
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 }
 
 function routeFiles(dir: string): string[] {
@@ -44,6 +52,8 @@ beforeEach(() => {
   fetchMock.mockReset().mockResolvedValue(new Response(JSON.stringify({ processed: 0, sent: 0, errors: 0, results: [] }), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   process.env.ADMIN_SECRET = ADMIN_SECRET;
+  process.env.CRON_SECRET = 'cron-secret';
+  Object.values(planSync).forEach((fn) => fn.mockReset().mockResolvedValue([]));
 });
 
 afterEach(() => {
@@ -75,6 +85,23 @@ describe('removed routes', () => {
     expect(offenders.map((file) => path.relative(API_DIR, file))).toEqual([]);
   });
 
+  it('lets no route read the environment name, apart from a short reviewed list', () => {
+    // A route that reads VERCEL_ENV or NODE_ENV can open itself outside production.
+    // None of the files below uses the value to decide who may call it. Adding a
+    // file here means someone has read it and checked the same.
+    const reviewed = ['auth/[...nextauth]/route.ts', 'cron/email-alerts/route.ts', 'match-dogs/route.ts'];
+    const readers = routeFiles(API_DIR)
+      .filter((file) => /VERCEL_ENV|NODE_ENV/.test(readFileSync(file, 'utf8')))
+      .map((file) => path.relative(API_DIR, file).split(path.sep).join('/'))
+      .sort();
+    expect(readers).toEqual(reviewed);
+  });
+
+  it('has no test or debug page left in the app', () => {
+    const APP_DIR = path.join(API_DIR, '..');
+    expect(readdirSync(APP_DIR).filter((name) => /^(test|debug)/.test(name))).toEqual([]);
+  });
+
   it('leaves no top-level test or debug folder under app/api', () => {
     expect(readdirSync(API_DIR).filter((name) => /^(test|debug)/.test(name))).toEqual([]);
   });
@@ -102,8 +129,6 @@ describe('requireAdminSecret', () => {
     ['the cron secret', { authorization: 'Bearer cron-secret' }],
   ])('refuses %s when ADMIN_SECRET is not set, in any environment', (_name, headers) => {
     delete process.env.ADMIN_SECRET;
-    process.env.CRON_SECRET_STAGING = 'cron-secret';
-    process.env.CRON_SECRET_PROD = 'cron-secret';
     for (const vercelEnv of ['production', 'preview', 'development']) {
       process.env.VERCEL_ENV = vercelEnv;
       expect(requireAdminSecret(request(headers as Record<string, string>))?.status).toBe(401);
@@ -139,7 +164,6 @@ describe('POST /api/trigger-cron', () => {
 
   it('no longer accepts the cron secret in place of the admin secret', async () => {
     delete process.env.ADMIN_SECRET;
-    process.env.CRON_SECRET_STAGING = 'cron-secret';
 
     expect((await triggerCron(request({ authorization: 'Bearer cron-secret' }))).status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -152,8 +176,73 @@ describe('POST /api/trigger-cron', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('calls the cron on the same deployment with the secret the cron checks', async () => {
+    // A base URL set elsewhere must not redirect the call to another deployment.
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://www.example.test';
+    process.env.VERCEL_URL = 'other.example.test';
+    process.env.CRON_SECRET_STAGING = 'old-staging-secret';
+    process.env.CRON_SECRET_PROD = 'old-prod-secret';
+
+    await triggerCron(request({ authorization: `Bearer ${ADMIN_SECRET}` }));
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://staging.example.test/api/cron/email-alerts');
+    expect(init.headers.Authorization).toBe('Bearer cron-secret');
+  });
+
+  it('reports a misconfiguration, and calls nothing, when CRON_SECRET is not set', async () => {
+    delete process.env.CRON_SECRET;
+
+    const response = await triggerCron(request({ authorization: `Bearer ${ADMIN_SECRET}` }));
+
+    expect(response.status).toBe(500);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('has no handler other than POST', () => {
     expect(Object.keys(triggerCronRoute)).toEqual(['POST']);
+  });
+});
+
+describe('POST /api/admin/sync-plans', () => {
+  const call = (headers: Record<string, string> = {}) =>
+    syncPlans(request(headers, '/api/admin/sync-plans', { action: 'sync' }));
+  const nothingRan = () => Object.values(planSync).every((fn) => fn.mock.calls.length === 0);
+
+  it('refuses an anonymous request and runs nothing', async () => {
+    expect((await call()).status).toBe(401);
+    expect(nothingRan()).toBe(true);
+  });
+
+  it('refuses a signed-in user who does not have the admin secret', async () => {
+    getServerSession.mockResolvedValue({ user: { email: 'someone@example.com' } });
+
+    expect((await call({ cookie: 'next-auth.session-token=abc' })).status).toBe(401);
+    expect(nothingRan()).toBe(true);
+  });
+
+  it.each([
+    ['a wrong secret', 'Bearer wrong'],
+    ['the secret without the Bearer prefix', ADMIN_SECRET],
+    ['the cron secret', 'Bearer cron-secret'],
+  ])('refuses %s', async (_name, authorization) => {
+    expect((await call({ authorization })).status).toBe(401);
+    expect(nothingRan()).toBe(true);
+  });
+
+  it('refuses everything when ADMIN_SECRET is not set', async () => {
+    delete process.env.ADMIN_SECRET;
+
+    expect((await call({ authorization: 'Bearer undefined' })).status).toBe(401);
+    expect((await call({ authorization: 'Bearer ' })).status).toBe(401);
+    expect(nothingRan()).toBe(true);
+  });
+
+  it('runs for the admin secret', async () => {
+    const response = await call({ authorization: `Bearer ${ADMIN_SECRET}` });
+
+    expect(response.status).toBe(200);
+    expect(planSync.syncAllPlansWithStripe).toHaveBeenCalledTimes(1);
   });
 });
 
