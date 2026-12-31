@@ -47,6 +47,9 @@ describe('template B: preferences given, none matched', () => {
     [bella({ size: 'giant-ish' }), 'Bella is a Husky.'],
     [bella({ breeds: [] }), 'Bella is a large dog.'],
     [bella({ breeds: [''], size: 'xl' }), 'Bella is an extra-large dog.'],
+    [bella({ breeds: ['Mixed Breed'] }), 'Bella is a large mixed-breed dog.'],
+    [bella({ breeds: ['mixed breed'], size: 'xl' }), 'Bella is an extra-large mixed-breed dog.'],
+    [bella({ breeds: ['Mixed Breed'], size: undefined }), 'Bella is a mixed-breed dog.'],
     [bella({ breeds: [], size: undefined }), 'Bella is one of your top matches.'],
   ])('%j', (dog, line) => {
     expect(buildFallbackReason(dog, matched(), true)).toBe(line);
@@ -71,6 +74,13 @@ describe('template C: no preferences given', () => {
     [bella({ breeds: ['Golden Retriever'] }), 'Bella is a Golden Retriever, a breed known for being friendly and intelligent.'],
     [bella({ breeds: ['Australian Shepherd'] }), 'Bella is an Australian Shepherd, a breed known for being highly intelligent and energetic.'],
     [bella({ breeds: ['Xoloitzcuintli'] }), 'Bella is a Xoloitzcuintli.'],
+    [bella({ breeds: ['Great Pyrenees'] }), 'Bella is a Great Pyrenees, a breed known for being calm and protective.'],
+    [bella({ breeds: ['Poodle'] }), 'Bella is a Poodle, a breed known for being intelligent and easy to train.'],
+    // Only an exact breed name gets the breed line.
+    [bella({ breeds: ['Labrador Retriever Mix'] }), 'Bella is a Labrador Retriever Mix.'],
+    [bella({ breeds: ['Miniature Poodle'] }), 'Bella is a Miniature Poodle.'],
+    [bella({ breeds: ['English Bulldog'] }), 'Bella is an English Bulldog.'],
+    [bella({ breeds: ['Mixed Breed'] }), 'Bella is a mixed-breed dog.'],
     [bella({ breeds: [] }), 'Bella is one of your top matches.'],
   ])('%j', (dog, line) => {
     expect(buildFallbackReason(dog, matched(), false)).toBe(line);
@@ -78,6 +88,24 @@ describe('template C: no preferences given', () => {
 
   it('makes no match claim even if the scoring reported matches', () => {
     expect(buildFallbackReason(bella({ breeds: ['Beagle'] }), matched('adult age'), false)).toBe('Bella is a Beagle, a breed known for being friendly and curious.');
+  });
+});
+
+describe('breed descriptions', () => {
+  const breeds = ['Great Pyrenees', 'Australian Shepherd', 'Golden Retriever', 'Labrador Retriever', 'German Shepherd', 'Border Collie', 'Beagle', 'Poodle', 'Bulldog', 'Siberian Husky'];
+
+  it('gives each listed breed exactly two traits, joined by "and"', () => {
+    for (const breed of breeds) {
+      const line = buildFallbackReason(bella({ breeds: [breed] }), matched(), false);
+      expect(line).toMatch(new RegExp(`^Bella is an? ${breed}, a breed known for being [a-z ]+ and [a-z ]+\\.$`));
+    }
+  });
+
+  it('says nothing medical and nothing about who the dog suits', () => {
+    for (const breed of breeds) {
+      const line = buildFallbackReason(bella({ breeds: [breed] }), matched(), false);
+      expect(line).not.toMatch(/hypoallergenic|kids|famil|apartment|owners|giants|dogs\b|beautiful|versatile/i);
+    }
   });
 });
 
@@ -142,6 +170,6 @@ describe('through generateTop3Reasoning', () => {
     const noPrefs = normalizeUserPreferences({ zipCodes: ['10001'], radiusMi: 50 } as any);
     const poodle: any = { ...dog, name: 'Luna', breeds: ['Poodle'] };
     const built = await generateTop3Reasoning(poodle, { dogId: '1', score: 10, matchedPrefs: [], unmetPrefs: [], reasons: {} } as any, noPrefs, { useAi: false });
-    expect(built.primary).toBe('Luna is a Poodle, a breed known for being intelligent and hypoallergenic.');
+    expect(built.primary).toBe('Luna is a Poodle, a breed known for being intelligent and easy to train.');
   });
 });

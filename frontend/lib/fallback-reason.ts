@@ -18,18 +18,20 @@ type Category = (typeof CATEGORY_ORDER)[number];
 
 const SIZE_WORDS: Record<string, string> = { small: 'small', medium: 'medium', large: 'large', xl: 'extra-large' };
 
-// What each breed is known for. Read as "a breed known for being <trait>".
-const BREED_TRAITS: Record<string, string[]> = {
-  'great pyrenees': ['gentle giants', 'protective', 'calm', 'loyal', 'excellent with families'],
-  'australian shepherd': ['highly intelligent', 'energetic', 'loyal', 'excellent working dogs', 'great with active families'],
-  'golden retriever': ['friendly', 'intelligent', 'loyal', 'great with kids', 'easy to train'],
-  'labrador retriever': ['friendly', 'outgoing', 'loyal', 'great family dogs', 'easy to train'],
-  'german shepherd': ['intelligent', 'loyal', 'protective', 'versatile', 'excellent working dogs'],
-  'border collie': ['highly intelligent', 'energetic', 'loyal', 'excellent herding dogs', 'great for active owners'],
-  'beagle': ['friendly', 'curious', 'great with kids', 'loyal', 'good family dogs'],
-  'poodle': ['intelligent', 'hypoallergenic', 'loyal', 'easy to train', 'great family dogs'],
-  'bulldog': ['calm', 'friendly', 'loyal', 'great apartment dogs', 'good with kids'],
-  'siberian husky': ['energetic', 'friendly', 'loyal', 'beautiful', 'great for active families'],
+// What each breed is known for. Read as "a breed known for being <a> and <b>".
+// Each entry is exactly two adjectives about temperament: no noun phrases,
+// nothing about who the dog suits, nothing medical. Used only by these lines.
+const BREED_TRAITS: Record<string, [string, string]> = {
+  'great pyrenees': ['calm', 'protective'],
+  'australian shepherd': ['highly intelligent', 'energetic'],
+  'golden retriever': ['friendly', 'intelligent'],
+  'labrador retriever': ['friendly', 'outgoing'],
+  'german shepherd': ['intelligent', 'loyal'],
+  'border collie': ['highly intelligent', 'energetic'],
+  'beagle': ['friendly', 'curious'],
+  'poodle': ['intelligent', 'easy to train'],
+  'bulldog': ['calm', 'friendly'],
+  'siberian husky': ['energetic', 'friendly'],
 };
 
 const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
@@ -77,11 +79,13 @@ function acceptable(line: string, name: string): boolean {
   );
 }
 
+/** Only an exact breed name gets the breed line; a mix or a longer name does not. */
 function breedTraits(breed: string): string[] {
-  const key = breed.toLowerCase();
-  const tableKey = BREED_TRAITS[key] ? key : Object.keys(BREED_TRAITS).find((known) => key.includes(known));
-  return tableKey ? BREED_TRAITS[tableKey].slice(0, 2) : [];
+  return BREED_TRAITS[breed.toLowerCase()] ?? [];
 }
+
+/** "Mixed Breed" is not a breed name, so it is written as a description. */
+const isMixedBreed = (breed: string): boolean => /^mixed[\s-]*breed$/i.test(breed);
 
 /**
  * @param hasPreferences whether the visitor gave any preferences. It only
@@ -99,9 +103,12 @@ export function buildFallbackReason(
     const size = SIZE_WORDS[clean(dog?.size).toLowerCase()] ?? '';
     const candidates: string[] = [];
 
+    // The breed as it reads after "a/an": "Husky", or "mixed-breed dog".
+    const kind = isMixedBreed(breed) ? 'mixed-breed dog' : breed;
+
     const describesDog = () => {
-      if (size && breed) candidates.push(`${name} is ${article(size)} ${size} ${breed}.`);
-      if (breed) candidates.push(`${name} is ${article(breed)} ${breed}.`);
+      if (size && kind) candidates.push(`${name} is ${article(size)} ${size} ${kind}.`);
+      if (kind) candidates.push(`${name} is ${article(kind)} ${kind}.`);
       else if (size) candidates.push(`${name} is ${article(size)} ${size} dog.`);
     };
 
@@ -117,7 +124,7 @@ export function buildFallbackReason(
       // C: no preferences given.
       const traits = joinList(breedTraits(breed));
       if (traits) candidates.push(`${name} is ${article(breed)} ${breed}, a breed known for being ${traits}.`);
-      candidates.push(`${name} is ${article(breed)} ${breed}.`);
+      candidates.push(`${name} is ${article(kind)} ${kind}.`);
     }
 
     return candidates.find((line) => acceptable(line, name)) ?? lastResortReason(dog);
