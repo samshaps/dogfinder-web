@@ -17,11 +17,15 @@ type Window = `${number} ${'m' | 'h' | 'd'}`;
 
 export type AiRoute = 'match-dogs' | 'normalize-guidance' | 'dog-traits';
 
-/** Per-visitor allowances. Each is several times what one person searching does. */
+/**
+ * Per-visitor allowances. Each is several times what one person searching does,
+ * and together (230 a day) they stay under half the site-wide ceiling, so one
+ * visitor cannot use up the site's day alone.
+ */
 export const VISITOR_LIMITS: Record<AiRoute, { burst: [number, Window]; daily: number }> = {
-  'match-dogs': { burst: [20, '10 m'], daily: 100 },
-  'normalize-guidance': { burst: [20, '10 m'], daily: 100 },
-  'dog-traits': { burst: [30, '10 m'], daily: 300 },
+  'match-dogs': { burst: [20, '10 m'], daily: 40 },
+  'normalize-guidance': { burst: [20, '10 m'], daily: 40 },
+  'dog-traits': { burst: [30, '10 m'], daily: 150 },
 };
 
 /** Site-wide ceiling on AI-spending requests per day, across all visitors and routes. */
@@ -50,6 +54,30 @@ export function clientAddress(request: Request): string {
   const forwarded = request.headers.get('x-forwarded-for') ?? '';
   const first = forwarded.split(',')[0]?.trim();
   return first || 'unknown';
+}
+
+/**
+ * The key a visitor is counted under. An IPv4 address is its own key. An IPv6
+ * address is counted by its /64, the block one connection is normally given,
+ * so a host cannot get a fresh allowance by moving to another address in it.
+ */
+export function visitorKey(address: string): string {
+  const value = address.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!value.includes(':')) return value || 'unknown';
+
+  // IPv4 written as IPv6 (::ffff:203.0.113.7) is the IPv4 address.
+  const mapped = value.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (mapped) return mapped[1];
+
+  const halves = value.split('::');
+  if (halves.length > 2) return value;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  const groups = [...head, ...Array(Math.max(missing, 0)).fill('0'), ...tail];
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return value;
+
+  return `${groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':')}::/64`;
 }
 
 type Limiters = { redis: Redis; burst: Ratelimit; daily: Ratelimit; ceiling: Ratelimit };
@@ -100,7 +128,11 @@ export function resetAiBudgetForTests(): void {
 async function logCeilingOncePerDay(redis: Redis): Promise<void> {
   try {
     const day = new Date().toISOString().slice(0, 10);
-    const first = await redis.set(`ai:site:ceiling-logged:${day}`, '1', { nx: true, ex: 2 * 24 * 60 * 60 });
+    // Bounded like every other call to the store, so a slow store cannot hold the request.
+    const first = await Promise.race([
+      redis.set(`ai:site:ceiling-logged:${day}`, '1', { nx: true, ex: 2 * 24 * 60 * 60 }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), STORE_TIMEOUT_MS)),
+    ]);
     if (first === 'OK') {
       console.error(`[ai-budget] Site-wide daily ceiling of ${SITE_DAILY_CEILING} AI requests reached; AI steps are skipped until it resets`);
     }
@@ -114,14 +146,16 @@ async function logCeilingOncePerDay(redis: Redis): Promise<void> {
  * visitor's allowance and, if that passes, against the site-wide ceiling.
  */
 export async function checkAiBudget(request: Request, route: AiRoute): Promise<AiBudgetDecision> {
-  const limiters = getLimiters(route);
-  if (!limiters) {
-    console.error('[ai-budget] UPSTASH_REDIS_REST_URL or UPSTASH_REDIS_REST_TOKEN is not set; AI steps are skipped for every visitor');
-    return { allowed: false, reason: 'store_unconfigured' };
-  }
-
-  const visitor = clientAddress(request);
   try {
+    // Building the client is inside the try: a malformed store address throws here,
+    // and that must end as "no", not as an error for the visitor.
+    const limiters = getLimiters(route);
+    if (!limiters) {
+      console.error('[ai-budget] UPSTASH_REDIS_REST_URL or UPSTASH_REDIS_REST_TOKEN is not set; AI steps are skipped for every visitor');
+      return { allowed: false, reason: 'store_unconfigured' };
+    }
+
+    const visitor = visitorKey(clientAddress(request));
     // A timed-out check comes back as success with reason "timeout"; that is a "no" here.
     for (const limiter of [limiters.burst, limiters.daily]) {
       const result = await limiter.limit(visitor);
