@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase-auth';
 import { sendDogMatchAlert, type AlertSendReuse } from '@/lib/email/service';
 import { toEmailDogMatch } from '@/lib/email/alert-matches';
+import { toEmailSearch } from '@/lib/email/results-link';
 import { summarizeCronRun } from '@/lib/email/cron-summary';
 import { checkPlanAllowsAlerts, isDueByCadence, normalizeCadence } from '@/lib/email/send-rules';
 import { getUserPlan } from '@/lib/stripe/plan-utils';
@@ -526,6 +527,8 @@ async function handleCronJob(request: NextRequest) {
             frequency: cadence,
             // Spread all other preference fields for email template
             ...preferences,
+            // The search this run made, so links in the email open the same area.
+            search: toEmailSearch(searchParams),
           },
           matches: emailMatches,
           unsubscribeUrl: `${appConfig.publicBaseUrl || 'https://dogyenta.com'}/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`,

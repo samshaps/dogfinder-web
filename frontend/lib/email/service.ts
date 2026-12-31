@@ -6,6 +6,7 @@ import {
   EmailEventType,
   EmailDogMatch
 } from './types';
+import { buildResultsPath } from './results-link';
 import { describeErrorForLog } from './log-safe';
 import { isIdempotencyConflict, DUPLICATE_SEND_CODE } from './send-once';
 import { signUnsubToken } from '@/lib/tokens';
@@ -595,27 +596,6 @@ function buildUTMUrl(path: string, content: string, frequency: string = 'na'): s
 }
 
 /**
- * Format "Posted X hours ago" from ISO datetime
- */
-function formatTimeAgo(isoString?: string): string {
-  if (!isoString) return '';
-  try {
-    const posted = new Date(isoString);
-    const now = new Date();
-    const hoursAgo = Math.floor((now.getTime() - posted.getTime()) / (1000 * 60 * 60));
-    
-    if (hoursAgo < 1) return 'Posted just now';
-    if (hoursAgo === 1) return 'Posted 1 hour ago';
-    if (hoursAgo < 24) return `Posted ${hoursAgo} hours ago`;
-    const daysAgo = Math.floor(hoursAgo / 24);
-    if (daysAgo === 1) return 'Posted 1 day ago';
-    return `Posted ${daysAgo} days ago`;
-  } catch {
-    return '';
-  }
-}
-
-/**
  * Escape text for safe inclusion in email HTML
  */
 function escapeHtml(value: string): string {
@@ -661,16 +641,17 @@ function describeShelterContact(dog: EmailDogMatch): string {
  * Generate a single dog card HTML using table-based layout for email compatibility
  */
 function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['preferences']): string {
-  const photo = dog.photos?.[0] || 'https://dogyenta.com/email/placeholder-dog.png';
+  // No photo means no image at all: a placeholder address that does not load shows as a broken image.
+  const photo = dog.photos?.[0];
   const alt = `${dog.name} — ${dog.breeds.join(', ')}`;
   const distance = dog.location.distanceMi ? ` (${Math.round(dog.location.distanceMi)} mi)` : '';
-  const timeAgo = formatTimeAgo(dog.publishedAt);
   const prefs = preferences as any;
+  const resultsPath = buildResultsPath(prefs.search);
   // A dog may have no working listing link. Then the button goes to the user's
   // matches on DogYenta and the card shows how to reach the shelter directly,
   // mirroring the results page fallback.
   const hasListingUrl = !!dog.url;
-  const dogUrl = hasListingUrl ? buildUTMUrl(dog.url as string, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
+  const dogUrl = hasListingUrl ? buildUTMUrl(dog.url as string, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl(resultsPath, `card_${dog.id}`, prefs.frequency || 'na');
   const ctaLabel = hasListingUrl ? `View ${dog.name}'s Profile →` : 'See your matches on DogYenta →';
   const shelterContact = hasListingUrl ? '' : describeShelterContact(dog);
   const shelterName = realShelterName(dog);
@@ -678,12 +659,12 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
   return `
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" 
          style="border:1px solid #e2e8f0;border-radius:12px;margin:16px 0;background:#fff;max-width:600px;">
-    <tr>
+${photo ? `    <tr>
       <td style="padding:0;">
         <img src="${photo}" width="420" height="280" alt="${alt}" 
              style="width:100%;max-width:420px;height:auto;border-radius:12px 12px 0 0;display:block;border:none;margin:0 0 12px 0;">
       </td>
-    </tr>
+    </tr>` : ''}
     <tr>
       <td style="padding:16px 20px;">
         <p style="color:#4a5568;font-size:14px;margin:0 0 8px 0;">
@@ -692,7 +673,7 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
         <h3 style="margin:0 0 12px 0;font-size:20px;line-height:1.2;color:#1f2937;font-weight:700;">${dog.name}</h3>
         <div style="margin:0 0 12px 0;">
           <span style="color:#6b7280;font-size:13px;">
-            ${distance}${timeAgo ? ' · ' + timeAgo : ''}
+            ${distance}
           </span>
         </div>
         ${shelterName ? `
@@ -735,7 +716,7 @@ function generateDogCard(dog: EmailDogMatch, preferences: EmailTemplateData['pre
 function generateEmailHTML(data: EmailTemplateData): string {
   const { user, matches, preferences, unsubscribeUrl } = data;
   const prefs = preferences as any; // Access full preferences object
-  const resultsUrl = buildUTMUrl('/results', 'dashboard_cta_top', prefs.frequency || 'na');
+  const resultsUrl = buildUTMUrl(buildResultsPath(prefs.search), 'dashboard_cta_top', prefs.frequency || 'na');
   const findUrl = buildUTMUrl('/find', 'manage_prefs_footer', prefs.frequency || 'na');
   const companyName = EMAIL_CONFIG.companyName || 'DogYenta';
   const physicalAddress = EMAIL_CONFIG.physicalAddress;
@@ -875,7 +856,7 @@ function generateEmailHTML(data: EmailTemplateData): string {
 function generateEmailText(data: EmailTemplateData): string {
   const { user, matches, preferences, unsubscribeUrl } = data;
   const prefs = preferences as any;
-  const resultsUrl = buildUTMUrl('/results', 'dashboard_text', prefs.frequency || 'na');
+  const resultsUrl = buildUTMUrl(buildResultsPath(prefs.search), 'dashboard_text', prefs.frequency || 'na');
   const findUrl = buildUTMUrl('/find', 'manage_prefs_footer', prefs.frequency || 'na');
   const companyName = EMAIL_CONFIG.companyName || 'DogYenta';
   const physicalAddress = EMAIL_CONFIG.physicalAddress;
@@ -889,13 +870,12 @@ function generateEmailText(data: EmailTemplateData): string {
   
   matches.forEach((dog: EmailDogMatch, i: number) => {
     const dist = dog.location.distanceMi ? ` (${Math.round(dog.location.distanceMi)} mi)` : '';
-    const dogUrl = dog.url ? buildUTMUrl(dog.url, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl('/results', `card_${dog.id}`, prefs.frequency || 'na');
+    const dogUrl = dog.url ? buildUTMUrl(dog.url, `card_${dog.id}`, prefs.frequency || 'na') : buildUTMUrl(buildResultsPath(prefs.search), `card_${dog.id}`, prefs.frequency || 'na');
     const shelterContact = dog.url ? '' : describeShelterContact(dog);
-    const timeAgo = formatTimeAgo(dog.publishedAt);
     
     text += `${i+1}. ${dog.name}\n`;
     text += `   ${dog.breeds && dog.breeds.length ? dog.breeds.join(', ') : 'Mixed Breed'}\n`;
-    text += `   ${dist}${timeAgo ? ' · ' + timeAgo : ''}\n`;
+    if (dist) text += `   ${dist.trim()}\n`;
     const shelterName = realShelterName(dog);
     if (shelterName) {
       text += `   From: ${shelterName}${dist ? ' · ' + dist.trim() : ''}\n`;

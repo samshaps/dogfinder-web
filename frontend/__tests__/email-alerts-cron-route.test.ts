@@ -138,6 +138,19 @@ describe('/api/cron/email-alerts route', () => {
     vi.useRealTimers();
   });
 
+  it('passes the search it ran to the email, and nothing else about the person', async () => {
+    sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
+
+    await GET(cronRequest());
+
+    const sentData = sendDogMatchAlertMock.mock.calls[0][0];
+    const searched = new URL(String((fetch as any).mock.calls[0][0]), 'https://example.test').searchParams;
+    expect(sentData.preferences.search).toEqual({ zip: '11211', radius: 50 });
+    expect(sentData.preferences.search.zip).toBe(searched.get('zip'));
+    expect(String(sentData.preferences.search.radius)).toBe(searched.get('radius'));
+    expect(EmailTemplateDataSchema.safeParse(sentData).success).toBe(true);
+  });
+
   it('returns 200 and a clean summary when every alert is sent', async () => {
     sendDogMatchAlertMock.mockResolvedValue({ success: true, messageId: 'msg_1' });
 

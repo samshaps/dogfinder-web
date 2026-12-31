@@ -60,7 +60,9 @@ export interface EmailDogMatch {
   // (lib/dogProviders.ts nulls dead links). The template then falls back to
   // shelter contact details instead of a listing button.
   url?: string | null;
-  publishedAt?: string; // ISO datetime string for "Posted X hours ago"
+  // Not printed in the email: the provider fills this with the request time
+  // when the shelter gave no date, so it cannot be trusted as a posted date.
+  publishedAt?: string;
 }
 
 // Email template data schema with validation
@@ -76,6 +78,14 @@ export const EmailTemplateDataSchema = z.object({
     zipCodes: z.array(z.string().min(1, 'Zip code cannot be empty')).min(1, 'At least one zip code is required'),
     radiusMi: z.number().min(1).max(500, 'Radius must be between 1 and 500 miles'),
     frequency: z.enum(['daily', 'weekly']),
+    // The search the alert job ran, so links back to the site show the same area.
+    search: z.object({
+      zip: z.string().optional(),
+      radius: z.number().optional(),
+      age: z.array(z.string()).optional(),
+      size: z.array(z.string()).optional(),
+      includeBreeds: z.array(z.string()).optional(),
+    }).optional(),
   }),
   matches: z.array(z.object({
     id: z.string().min(1),
