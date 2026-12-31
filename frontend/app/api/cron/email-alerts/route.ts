@@ -1,14 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase-auth';
-import { sendDogMatchAlert } from '@/lib/email/service';
+import { sendDogMatchAlert, type AlertSendReuse } from '@/lib/email/service';
 import { toEmailDogMatch } from '@/lib/email/alert-matches';
 import { summarizeCronRun } from '@/lib/email/cron-summary';
 import { checkPlanAllowsAlerts, isDueByCadence, normalizeCadence } from '@/lib/email/send-rules';
 import { getUserPlan } from '@/lib/stripe/plan-utils';
 import { describeErrorForLog, redactEmails } from '@/lib/email/log-safe';
+import {
+  alertIdempotencyKey,
+  claimedButNeverSent,
+  hasTimeForAnotherUser,
+  isSameEasternDay,
+  CONCURRENT_SEND_CODE,
+  DUPLICATE_SEND_CODE,
+  NETWORK_FAILURE_CODE,
+} from '@/lib/email/send-once';
+import type { EmailServiceResponse } from '@/lib/email/types';
 import { RATE_LIMITS } from '@/lib/email/config';
 import { appConfig } from '@/lib/config';
 import crypto from 'crypto';
+
+// Seconds this function may run. The project is on Vercel Pro with Fluid
+// compute, where the default is 300 and the most a function may ask for is 800.
+// One user can take about a minute in the worst case (30s listing search, AI
+// reasoning, up to three send attempts), so the default would cap a run at a
+// handful of slow users.
+export const maxDuration = 800;
+
+// Stop starting new users this long before the limit, so a user already in
+// progress can finish and the run can log its summary.
+const TIME_RESERVE_SECONDS = 120;
 
 /**
  * Shared function to handle cron job execution
@@ -52,6 +73,9 @@ async function handleCronJob(request: NextRequest) {
     
     console.log('🔄 Starting email alerts cron job...');
     
+    // Taken before any per-user work, so the time check below counts the user
+    // lookups too.
+    const runStartedAt = new Date();
     const client = getSupabaseClient();
     
     // First, let's check if we can query alert_settings at all
@@ -169,9 +193,50 @@ async function handleCronJob(request: NextRequest) {
         continue;
       }
 
+      // Stop starting users when the time allowed for this function is nearly
+      // used up. Each one left is reported, so the run fails loudly instead of
+      // being cut off mid-send with no summary. Nothing has been claimed or sent
+      // for them, so their dogs are still new on their next due run: the next
+      // day for a daily subscriber, the next Monday for a weekly one.
+      if (!hasTimeForAnotherUser(runStartedAt.getTime(), Date.now(), maxDuration, TIME_RESERVE_SECONDS)) {
+        console.error(`❌ Out of time before reaching user ${userRef}; left for their next due run`);
+        errors++;
+        results.push({
+          user: userRef,
+          status: 'not_reached',
+          error: 'The run ran out of time before reaching this user',
+        });
+        continue;
+      }
+
+      // Set once the send has been claimed in alert_settings; cleared when the
+      // claim should stand. See the claim-before-send comment below.
+      const claim: AlertClaim = { release: null };
+
       try {
         processed++;
         const user = (alertSetting as any).users;
+
+        // Make a missed alert visible. If alert_settings says an alert went out
+        // but email_events has no alert_sent row for it, an earlier run recorded
+        // dogs as sent and never emailed them (the function died between the
+        // claim and the send, or a failed send could not be undone). Counted as
+        // an error; the user is still processed for today's dogs.
+        const lastSentAtUtc: string | null = (alertSetting as any).last_sent_at_utc ?? null;
+        if (lastSentAtUtc) {
+          const latestSend = await readLatestAlertSent(client, (alertSetting as any).user_id);
+          if (!latestSend.ok) {
+            console.warn(`⚠️ Could not check for a missed alert for user ${userRef}:`, latestSend.error);
+          } else if (claimedButNeverSent(lastSentAtUtc, latestSend.createdAt, runStartedAt)) {
+            console.error(`❌ User ${userRef} has an alert recorded as sent at ${lastSentAtUtc} with no matching send; those dogs were never emailed`);
+            errors++;
+            results.push({
+              user: userRef,
+              status: 'claimed_never_sent',
+              error: 'An alert was recorded as sent but no email was sent for it',
+            });
+          }
+        }
 
         // Alerts are a Pro feature. The settings API refuses to enable them for a
         // free user, but a user who later downgrades keeps enabled = true, so the
@@ -230,23 +295,19 @@ async function handleCronJob(request: NextRequest) {
         
         console.log(`👤 Processing user ${userRef}`);
 
-        // Check if we already sent an email today (simplified rate limiting)
-        const today = new Date();
-        const lastSent = (alertSetting as any).last_sent_at_utc ? new Date((alertSetting as any).last_sent_at_utc) : null;
-        
-        if (lastSent) {
-          const todayStart = new Date(today);
-          todayStart.setHours(0, 0, 0, 0);
-          
-          if (lastSent >= todayStart) {
-            console.log(`⏰ Email already sent today for user ${userRef}`);
-            results.push({
-              user: userRef,
-              status: 'already_sent_today',
-              reason: 'Email already sent today',
-            });
-            continue;
-          }
+        // One alert per user per US Eastern day: the same day the idempotency
+        // key and the Monday rule use. Comparing against server midnight (UTC)
+        // let a run on the same Eastern evening claim new dogs and then be
+        // refused by Resend as a repeat, so those dogs were never emailed.
+        const lastSent = lastSentAtUtc ? new Date(lastSentAtUtc) : null;
+        if (lastSent && !Number.isNaN(lastSent.getTime()) && isSameEasternDay(lastSent, runStartedAt)) {
+          console.log(`⏰ Email already sent today for user ${userRef}`);
+          results.push({
+            user: userRef,
+            status: 'already_sent_today',
+            reason: 'Email already sent today',
+          });
+          continue;
         }
 
         // Check if user is paused
@@ -423,6 +484,36 @@ async function handleCronJob(request: NextRequest) {
           jti: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
         });
         
+        // Claim before sending. The claim records these dogs as seen and today as
+        // sent, so if anything after this point fails to be recorded, the same
+        // dogs cannot go out again tomorrow and every day after. If the claim
+        // itself cannot be written, nothing is sent: the dogs stay new and go
+        // out on a later run. A failed send releases the claim.
+        const previousState = {
+          last_sent_at_utc: (alertSetting as any).last_sent_at_utc ?? null,
+          last_seen_ids: lastSeenIds,
+        };
+        const newLastSeenIds = [
+          ...lastSeenIds,
+          ...dogsToSend.map((dog: any) => dog.id)
+        ].slice(-100); // Keep only last 100 IDs
+
+        const claimed = await writeAlertState(client, (alertSetting as any).user_id, {
+          last_sent_at_utc: new Date().toISOString(),
+          last_seen_ids: newLastSeenIds,
+        });
+        if (!claimed.ok) {
+          console.error(`❌ Could not record the send for user ${userRef}; not sending:`, claimed.error);
+          errors++;
+          results.push({
+            user: userRef,
+            status: 'claim_failed',
+            error: 'Could not save last_sent_at_utc and last_seen_ids before sending; nothing was sent',
+          });
+          continue;
+        }
+        claim.release = () => writeAlertState(client, (alertSetting as any).user_id, previousState);
+
         const emailResult = await sendEmailWithRetry({
           user: {
             id: (alertSetting as any).user_id,
@@ -441,61 +532,48 @@ async function handleCronJob(request: NextRequest) {
           dashboardUrl: `${appConfig.publicBaseUrl || 'https://dogyenta.com'}/profile`,
           totalMatches: matchesFoundTotal, // Use calculated matches_found_total
           generatedAt: new Date().toISOString(),
-        });
+        }, { idempotencyKey: alertIdempotencyKey(userRef, runStartedAt), reuse: {} });
 
         if (emailResult.success) {
+          claim.release = null;
           sent++;
-          
-          // Update alert settings with new last seen IDs and timestamp
-          const newLastSeenIds = [
-            ...lastSeenIds,
-            ...dogsToSend.map((dog: any) => dog.id)
-          ].slice(-100); // Keep only last 100 IDs
-          
-          // Supabase reports a failed write in `error` rather than by throwing.
-          // If this write is lost the same dogs go out again on the next run, so
-          // it is counted as an error and the run is reported as failed.
-          let stateSaved = true;
-          try {
-            const { error: updateError } = await (client as any)
-              .from('alert_settings')
-              .update({
-                last_sent_at_utc: new Date().toISOString(),
-                last_seen_ids: newLastSeenIds,
-              })
-              .eq('user_id', (alertSetting as any).user_id);
-            if (updateError) {
-              stateSaved = false;
-              console.error(`❌ Failed to update alert settings for user ${userRef}:`, describeErrorForLog(updateError));
-            }
-          } catch (updateError) {
-            stateSaved = false;
-            console.error(`❌ Failed to update alert settings for user ${userRef}:`, describeErrorForLog(updateError));
-          }
-
-          if (!stateSaved) {
-            errors++;
-            results.push({
-              user: userRef,
-              status: 'sent_state_not_saved',
-              error: 'Email sent, but last_sent_at_utc and last_seen_ids could not be saved',
-              matchesCount: emailMatches.length,
-              messageId: emailResult.messageId,
-            });
-            continue;
-          }
-
           results.push({
             user: userRef,
             status: 'sent',
             matchesCount: emailMatches.length,
             messageId: emailResult.messageId,
           });
-        } else {
+        } else if (emailResult.outcomeUnknown) {
+          // Whether an email went out is not known. The claim is kept, because
+          // sending these dogs again tomorrow could be a second delivery, and
+          // the run is reported as failed so someone looks.
+          claim.release = null;
           errors++;
+          console.error(`❌ Could not confirm whether the alert for user ${userRef} was delivered; not sent again`);
           results.push({
             user: userRef,
-            status: 'error',
+            status: 'send_outcome_unknown',
+            error: emailResult.error ? redactEmails(String(emailResult.error)) : 'Delivery could not be confirmed',
+            matchesCount: emailMatches.length,
+          });
+        } else if (emailResult.duplicate) {
+          // Resend refused the first attempt of this run as a repeat: an email
+          // under today's key for this user has already gone out. The claim is
+          // kept. Not counted as sent, and not an error.
+          claim.release = null;
+          console.warn(`⚠️ Alert for user ${userRef} was already sent under today's key; not sent again`);
+          results.push({
+            user: userRef,
+            status: 'duplicate_suppressed',
+            reason: 'An alert under the same idempotency key was already sent in the last 24 hours',
+            matchesCount: emailMatches.length,
+          });
+        } else {
+          errors++;
+          const released = await releaseClaim(claim, userRef);
+          results.push({
+            user: userRef,
+            status: released ? 'error' : 'error_claim_not_released',
             error: emailResult.error ? redactEmails(String(emailResult.error)) : undefined,
           });
         }
@@ -503,9 +581,12 @@ async function handleCronJob(request: NextRequest) {
       } catch (error) {
         errors++;
         console.error(`❌ Error processing user ${userRef}:`, describeErrorForLog(error));
+        // If the failure came after the claim was written, undo it so these
+        // dogs are still new on the next run.
+        const released = await releaseClaim(claim, userRef);
         results.push({
           user: userRef,
-          status: 'error',
+          status: released ? 'error' : 'error_claim_not_released',
           error: describeErrorForLog(error).message,
         });
       }
@@ -582,56 +663,123 @@ function isValidCronAuth(authHeader: string | null, secret: string): boolean {
   return isValid;
 }
 
+type AlertState = { last_sent_at_utc: string | null; last_seen_ids: unknown[] };
+type StateWrite = { ok: boolean; error?: unknown };
+type AlertClaim = { release: null | (() => Promise<StateWrite>) };
+
 /**
- * Send email with retry logic for transient failures
+ * Write last_sent_at_utc and last_seen_ids for one user. Supabase reports a
+ * failed write in `error` rather than by throwing, so both are handled.
+ *
+ * The write is not conditional on the row's previous value, so two runs that
+ * overlap can each write a claim; the idempotency key is what stops a second
+ * email on the same day in that case.
+ */
+async function writeAlertState(client: any, userId: string, state: AlertState): Promise<StateWrite> {
+  try {
+    const { error } = await client.from('alert_settings').update(state).eq('user_id', userId);
+    return error ? { ok: false, error: describeErrorForLog(error) } : { ok: true };
+  } catch (error) {
+    return { ok: false, error: describeErrorForLog(error) };
+  }
+}
+
+/** When the most recent alert_sent event for a user was written, if any. */
+async function readLatestAlertSent(
+  client: any,
+  userId: string
+): Promise<{ ok: true; createdAt: string | null } | { ok: false; error: unknown }> {
+  try {
+    const { data, error } = await client
+      .from('email_events')
+      .select('created_at')
+      .eq('user_id', userId)
+      .eq('event_type', 'alert_sent')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) return { ok: false, error: describeErrorForLog(error) };
+    return { ok: true, createdAt: data?.created_at ?? null };
+  } catch (error) {
+    return { ok: false, error: describeErrorForLog(error) };
+  }
+}
+
+/**
+ * Undo a claim after a failed send. Returns false when the claim could not be
+ * undone: those dogs are then recorded as sent although no email went out, and
+ * will not be offered again. That is reported, and is the price of never
+ * sending the same dogs twice.
+ */
+async function releaseClaim(claim: AlertClaim, userRef: string): Promise<boolean> {
+  if (!claim.release) return true;
+  const released = await claim.release();
+  claim.release = null;
+  if (!released.ok) {
+    console.error(`❌ Could not release the send claim for user ${userRef}; these dogs will not be re-sent:`, released.error);
+  }
+  return released.ok;
+}
+
+/**
+ * Send one alert, retrying transient failures. Every attempt carries the same
+ * idempotency key and, through `options.reuse`, exactly the same request body,
+ * so a retry of a request Resend accepted but that failed on our side gets
+ * Resend's first answer back instead of a second delivery.
  */
 async function sendEmailWithRetry(
   templateData: any,
+  options: { idempotencyKey?: string; reuse?: AlertSendReuse } = {},
   maxRetries: number = 3
-): Promise<{ success: boolean; messageId?: string; error?: string }> {
-  let lastError: Error | null = null;
-  
+): Promise<EmailServiceResponse> {
+  let last: EmailServiceResponse = { success: false, error: 'Max retries exceeded' };
+  // Set once an attempt in this run has failed without a clear answer.
+  let earlierAttemptFailed = false;
+
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      const result = await sendDogMatchAlert(templateData);
-      
-      if (result.success) {
-        return result;
-      }
-      
-      // If it's a transient error, retry
-      if (isTransientError(result.error)) {
-        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, redactEmails(String(result.error)));
-        if (attempt < maxRetries) {
-          // Exponential backoff: 1s, 2s, 4s
-          await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
-          continue;
-        }
-      }
-      
-      // Non-transient error or max retries reached
-      return result;
-      
+      last = await sendDogMatchAlert(templateData, options);
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error('Unknown error');
-      
-      if (isTransientError(lastError.message)) {
-        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, redactEmails(lastError.message));
-        if (attempt < maxRetries) {
-          await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
-          continue;
-        }
-      }
-      
-      // Non-transient error or max retries reached
-      break;
+      last = { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+
+    if (last.success) {
+      return last;
+    }
+
+    if (last.errorCode === DUPLICATE_SEND_CODE) {
+      // On the first attempt this means an earlier run already sent today's
+      // alert. After a failed attempt in this run it may only mean Resend kept
+      // the key from that failed attempt, so delivery cannot be assumed.
+      return earlierAttemptFailed
+        ? { ...last, duplicate: false, outcomeUnknown: true }
+        : { ...last, duplicate: true };
+    }
+
+    const inProgressElsewhere = last.errorCode === CONCURRENT_SEND_CODE;
+    const transient = inProgressElsewhere
+      || last.errorCode === NETWORK_FAILURE_CODE
+      || isTransientError(last.error);
+    if (!transient) {
+      return last;
+    }
+    if (!inProgressElsewhere) {
+      earlierAttemptFailed = true;
+    }
+
+    console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, redactEmails(String(last.error)));
+    if (attempt < maxRetries) {
+      // Exponential backoff: 1s, 2s, 4s
+      await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
     }
   }
-  
-  return {
-    success: false,
-    error: lastError?.message || 'Max retries exceeded',
-  };
+
+  // Another request under this key was still in progress when the retries ran
+  // out. Its outcome is not known here.
+  if (last.errorCode === CONCURRENT_SEND_CODE) {
+    return { ...last, duplicate: false, outcomeUnknown: true };
+  }
+  return last;
 }
 
 /**
