@@ -5,6 +5,7 @@ import { toEmailDogMatch } from '@/lib/email/alert-matches';
 import { summarizeCronRun } from '@/lib/email/cron-summary';
 import { checkPlanAllowsAlerts, isDueByCadence, normalizeCadence } from '@/lib/email/send-rules';
 import { getUserPlan } from '@/lib/stripe/plan-utils';
+import { describeErrorForLog, redactEmails } from '@/lib/email/log-safe';
 import { RATE_LIMITS } from '@/lib/email/config';
 import { appConfig } from '@/lib/config';
 import crypto from 'crypto';
@@ -65,7 +66,7 @@ async function handleCronJob(request: NextRequest) {
       .eq('enabled', true);
 
     if (alertSettingsError) {
-      console.error('❌ Error fetching alert settings:', alertSettingsError);
+      console.error('❌ Error fetching alert settings:', describeErrorForLog(alertSettingsError));
       return NextResponse.json(
         { error: 'Failed to fetch alert settings', details: alertSettingsError.message },
         { status: 500 }
@@ -105,7 +106,7 @@ async function handleCronJob(request: NextRequest) {
         .single();
 
       if (userError || !user) {
-        console.warn(`⚠️ User not found for alert_setting user_id: ${alertSetting.user_id}`, userError?.message);
+        console.warn(`⚠️ User not found for alert_setting user_id: ${alertSetting.user_id}`, userError ? describeErrorForLog(userError).message : '');
         continue;
       }
 
@@ -216,7 +217,7 @@ async function handleCronJob(request: NextRequest) {
           .single();
 
         if (prefsError || !prefs) {
-          console.log(`ℹ️ No preferences found for user ${userRef}:`, prefsError?.message || 'No data');
+          console.log(`ℹ️ No preferences found for user ${userRef}:`, prefsError ? describeErrorForLog(prefsError).message : 'No data');
           results.push({
             user: userRef,
             status: 'no_prefs',
@@ -313,7 +314,7 @@ async function handleCronJob(request: NextRequest) {
             total: data.total || 0,
           };
         } catch (searchError) {
-          console.error(`❌ Dog search failed for user ${userRef}:`, searchError);
+          console.error(`❌ Dog search failed for user ${userRef}:`, describeErrorForLog(searchError));
           errors++;
           results.push({
             user: userRef,
@@ -383,11 +384,11 @@ async function handleCronJob(request: NextRequest) {
         try {
           const { fetchAIReasoningForDogs } = await import('@/lib/email/service');
           aiReasons = await fetchAIReasoningForDogs((alertSetting as any).user_id, dogsToSend, preferences).catch((err) => {
-            console.warn(`⚠️ AI reasoning fetch failed for user ${userRef}, continuing with fallback:`, err instanceof Error ? err.message : 'Unknown error');
+            console.warn(`⚠️ AI reasoning fetch failed for user ${userRef}, continuing with fallback:`, describeErrorForLog(err).message);
             return {};
           });
         } catch (importError) {
-          console.warn(`⚠️ Failed to import fetchAIReasoningForDogs for user ${userRef}:`, importError instanceof Error ? importError.message : 'Unknown error');
+          console.warn(`⚠️ Failed to import fetchAIReasoningForDogs for user ${userRef}:`, describeErrorForLog(importError).message);
         }
 
         // Convert dogs to email format (normalized Dog -> template)
@@ -465,11 +466,11 @@ async function handleCronJob(request: NextRequest) {
               .eq('user_id', (alertSetting as any).user_id);
             if (updateError) {
               stateSaved = false;
-              console.error(`❌ Failed to update alert settings for user ${userRef}:`, updateError.message || updateError);
+              console.error(`❌ Failed to update alert settings for user ${userRef}:`, describeErrorForLog(updateError));
             }
           } catch (updateError) {
             stateSaved = false;
-            console.error(`❌ Failed to update alert settings for user ${userRef}:`, updateError);
+            console.error(`❌ Failed to update alert settings for user ${userRef}:`, describeErrorForLog(updateError));
           }
 
           if (!stateSaved) {
@@ -495,17 +496,17 @@ async function handleCronJob(request: NextRequest) {
           results.push({
             user: userRef,
             status: 'error',
-            error: emailResult.error,
+            error: emailResult.error ? redactEmails(String(emailResult.error)) : undefined,
           });
         }
 
       } catch (error) {
         errors++;
-        console.error(`❌ Error processing user ${userRef}:`, error);
+        console.error(`❌ Error processing user ${userRef}:`, describeErrorForLog(error));
         results.push({
           user: userRef,
           status: 'error',
-          error: error instanceof Error ? error.message : 'Unknown error',
+          error: describeErrorForLog(error).message,
         });
       }
     }
@@ -534,9 +535,9 @@ async function handleCronJob(request: NextRequest) {
     }, { status: summary.ok ? 200 : 500 });
 
   } catch (error) {
-    console.error('❌ Email alerts cron job failed:', error);
+    console.error('❌ Email alerts cron job failed:', describeErrorForLog(error));
     return NextResponse.json(
-      { error: 'Email alerts cron job failed', details: error instanceof Error ? error.message : 'Unknown error' },
+      { error: 'Email alerts cron job failed', details: describeErrorForLog(error).message },
       { status: 500 }
     );
   }
@@ -600,7 +601,7 @@ async function sendEmailWithRetry(
       
       // If it's a transient error, retry
       if (isTransientError(result.error)) {
-        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, result.error);
+        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, redactEmails(String(result.error)));
         if (attempt < maxRetries) {
           // Exponential backoff: 1s, 2s, 4s
           await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
@@ -615,7 +616,7 @@ async function sendEmailWithRetry(
       lastError = error instanceof Error ? error : new Error('Unknown error');
       
       if (isTransientError(lastError.message)) {
-        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, lastError.message);
+        console.log(`⚠️ Transient error on attempt ${attempt}/${maxRetries}:`, redactEmails(lastError.message));
         if (attempt < maxRetries) {
           await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
           continue;
