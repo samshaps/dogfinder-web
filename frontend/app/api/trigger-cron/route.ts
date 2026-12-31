@@ -2,69 +2,39 @@
  * Test endpoint for manually triggering the email alerts cron job
  * Usage:
  *   POST /api/trigger-cron
- *   Headers: { "Authorization": "Bearer ADMIN_SECRET" } (optional in dev mode)
+ *   Headers: { "Authorization": "Bearer ADMIN_SECRET" } (required in every environment)
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { appConfig } from '@/lib/config';
-import crypto from 'crypto';
+import { requireAdminSecret } from '@/lib/api/admin-auth';
 
 export async function POST(request: NextRequest) {
   try {
-    const isProduction = process.env.VERCEL_ENV === 'production';
-    // Try ADMIN_SECRET first, fall back to appropriate CRON_SECRET for convenience
-    const adminSecret = process.env.ADMIN_SECRET
-      || (isProduction ? appConfig.cronSecretProd : appConfig.cronSecretStaging);
-    const isDev = process.env.NODE_ENV === 'development' || process.env.VERCEL_ENV === 'development';
+    const denied = requireAdminSecret(request);
+    if (denied) return denied;
 
-    if (!isDev && !adminSecret) {
-      console.error('No auth secret configured: ADMIN_SECRET, CRON_SECRET_PROD, or CRON_SECRET_STAGING must be set');
-      return NextResponse.json(
-        { error: 'Server misconfiguration: required environment variable is not set' },
-        { status: 500 }
-      );
-    }
-
-    const authHeader = request.headers.get('authorization');
-    if (!isDev && (!authHeader || authHeader !== `Bearer ${adminSecret}`)) {
-      const secretName = process.env.ADMIN_SECRET ? 'ADMIN_SECRET' : (isProduction ? 'CRON_SECRET_PROD' : 'CRON_SECRET_STAGING');
-      return NextResponse.json(
-        { error: `Unauthorized. Provide Authorization: Bearer <${secretName}> header` },
-        { status: 401 }
-      );
+    // The cron route checks CRON_SECRET, so that is the secret to forward.
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret) {
+      console.error('CRON_SECRET is not set; the alert job cannot be triggered');
+      return NextResponse.json({ success: false, error: 'Server misconfiguration' }, { status: 500 });
     }
 
     console.log('🔄 Manual cron trigger requested');
 
-    // Get the appropriate cron secret based on environment
-    const cronSecret = isProduction 
-      ? appConfig.cronSecretProd 
-      : appConfig.cronSecretStaging;
-
-    // Construct the cron endpoint URL
-    let baseUrl = appConfig.publicBaseUrl;
-    if (!baseUrl) {
-      if (process.env.VERCEL_URL) {
-        baseUrl = `https://${process.env.VERCEL_URL}`;
-      } else if (process.env.NODE_ENV === 'production') {
-        baseUrl = 'https://dogyenta.com';
-      } else {
-        baseUrl = 'http://localhost:3000';
-      }
-    }
+    // Call the cron route on the deployment that received this request.
+    const baseUrl = request.nextUrl.origin;
 
     const cronUrl = `${baseUrl}/api/cron/email-alerts`;
 
     console.log('📡 Calling cron endpoint:', cronUrl);
 
     // Call the cron endpoint with proper authentication
-    const cronAuthHeader = cronSecret ? `Bearer ${cronSecret}` : undefined;
-    
     const response = await fetch(cronUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(cronAuthHeader ? { 'Authorization': cronAuthHeader } : {}),
+        'Authorization': `Bearer ${cronSecret}`,
       },
       cache: 'no-store',
     });
@@ -130,27 +100,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-
-// GET endpoint for usage instructions
-export async function GET() {
-  return NextResponse.json({
-    endpoint: '/api/trigger-cron',
-    method: 'POST',
-    description: 'Manually trigger the email alerts cron job to test email sending',
-    usage: {
-      url: '/api/trigger-cron',
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer <ADMIN_SECRET> (optional in dev mode)',
-      },
-    },
-    example: {
-      curl: `curl -X POST http://localhost:3000/api/trigger-cron \\
-  -H "Authorization: Bearer your-admin-secret"`,
-    },
-    note: 'In development mode, authentication is optional. In production, you must provide a valid ADMIN_SECRET. This endpoint will call the actual cron job endpoint with proper authentication.',
-    cronEndpoint: '/api/cron/email-alerts',
-    schedule: 'Scheduled to run daily at 12pm Eastern (5pm UTC) via Vercel cron',
-  });
-}
-

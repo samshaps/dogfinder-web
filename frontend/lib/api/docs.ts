@@ -61,7 +61,7 @@ export const API_DOCS: ApiEndpoint[] = [
       {
         statusCode: 200,
         description: 'API is healthy',
-        example: { status: 'ok', timestamp: '2024-01-01T00:00:00.000Z' }
+        example: { status: 'ok' }
       }
     ]
   },
