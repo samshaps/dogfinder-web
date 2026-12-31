@@ -28,6 +28,11 @@ export function easternDate(now: Date): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+/** Whether two moments fall on the same US Eastern calendar day. */
+export function isSameEasternDay(a: Date, b: Date): boolean {
+  return easternDate(a) === easternDate(b);
+}
+
 /**
  * One alert per user per Eastern calendar day. There is no legitimate second
  * alert on the same day (the cron skips a user already sent to today), so user
@@ -42,6 +47,13 @@ export const DUPLICATE_SEND_CODE = 'invalid_idempotent_request';
 /** Resend: another request with the same key is still in progress. Safe to retry. */
 export const CONCURRENT_SEND_CODE = 'concurrent_idempotent_requests';
 
+/**
+ * What the Resend SDK returns, instead of throwing, when the request never got
+ * an answer (network failure). Whether Resend received it is unknown, so it is
+ * retried under the same key.
+ */
+export const NETWORK_FAILURE_CODE = 'application_error';
+
 export function isIdempotencyConflict(code: string | undefined): boolean {
   return code === DUPLICATE_SEND_CODE || code === CONCURRENT_SEND_CODE;
 }
@@ -52,4 +64,37 @@ export function isIdempotencyConflict(code: string | undefined): boolean {
  */
 export function hasTimeForAnotherUser(startedAtMs: number, nowMs: number, maxDurationSeconds: number, reserveSeconds: number): boolean {
   return nowMs - startedAtMs < (maxDurationSeconds - reserveSeconds) * 1000;
+}
+
+/** How far back a claim with no matching send is still reported. */
+const CLAIM_CHECK_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+/**
+ * A send is logged a little after its claim is written, and two overlapping
+ * runs can claim seconds apart. Longer than one run can last.
+ */
+const CLAIM_CHECK_TOLERANCE_MS = 15 * 60 * 1000;
+
+/**
+ * True when alert_settings says an alert went out (the claim) but email_events
+ * has no `alert_sent` row for it. That is what is left behind when the function
+ * dies between the claim and the send, or when a failed send could not be
+ * undone: dogs recorded as sent that were never emailed.
+ *
+ * Only claims from the last three days are reported, so one incident shows up
+ * on the next few runs and then stops, and so that state from before
+ * email_events was being written does not raise it forever.
+ */
+export function claimedButNeverSent(
+  lastSentAtUtc: string | null | undefined,
+  latestAlertSentAt: string | null | undefined,
+  now: Date
+): boolean {
+  if (!lastSentAtUtc) return false;
+  const claimedAt = new Date(lastSentAtUtc).getTime();
+  if (Number.isNaN(claimedAt)) return false;
+  if (now.getTime() - claimedAt > CLAIM_CHECK_WINDOW_MS) return false;
+  if (!latestAlertSentAt) return true;
+  const sentAt = new Date(latestAlertSentAt).getTime();
+  if (Number.isNaN(sentAt)) return true;
+  return sentAt < claimedAt - CLAIM_CHECK_TOLERANCE_MS;
 }

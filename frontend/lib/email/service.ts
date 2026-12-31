@@ -20,11 +20,17 @@ import { normalizeUserPreferences } from '@/lib/normalization';
 import type { Dog as SchemaDog, DogAnalysis, UserPreferences } from '@/lib/schemas';
 
 /**
+ * Carries the built Resend request from one attempt to the next. Create one
+ * empty object per alert and pass it to every attempt of that alert.
+ */
+export type AlertSendReuse = { request?: Parameters<ReturnType<typeof getResendClient>['emails']['send']>[0] };
+
+/**
  * Send a dog match alert email to a user
  */
 export async function sendDogMatchAlert(
   templateData: EmailTemplateData,
-  options: { idempotencyKey?: string } = {}
+  options: { idempotencyKey?: string; reuse?: AlertSendReuse } = {}
 ): Promise<EmailServiceResponse> {
   try {
     console.log('📧 Sending dog match alert email');
@@ -54,44 +60,53 @@ export async function sendDogMatchAlert(
     }
     
     const resend = getResendClient();
-    
-    // Generate email HTML content
-    const token = signUnsubToken({
-      sub: templateData.user.email,
-      scope: 'alerts+unsubscribe', // New scope for single unsubscribe path
-      jti: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-    });
-    const withLink = {
-      ...templateData,
-      unsubscribeUrl: `${EMAIL_CONFIG.unsubscribeUrl}?token=${encodeURIComponent(token)}`,
-    };
-    const htmlContent = generateEmailHTML(withLink);
-    const textContent = generateEmailText(withLink);
-    
+
+    // Build the request once per alert. A retry must send exactly the same
+    // body: Resend replays its first answer for a repeated key only when the
+    // body is identical, and refuses a different body with a 409. The
+    // unsubscribe token and the "posted N hours ago" text both change with
+    // time, so the caller passes one `reuse` object for all attempts.
+    let request = options.reuse?.request;
+    if (!request) {
+      const token = signUnsubToken({
+        sub: templateData.user.email,
+        scope: 'alerts+unsubscribe', // New scope for single unsubscribe path
+        jti: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      });
+      const withLink = {
+        ...templateData,
+        unsubscribeUrl: `${EMAIL_CONFIG.unsubscribeUrl}?token=${encodeURIComponent(token)}`,
+      };
+      request = {
+        from: EMAIL_CONFIG.from,
+        to: [templateData.user.email],
+        replyTo: EMAIL_CONFIG.replyTo,
+        subject: generateEmailSubject(templateData),
+        html: generateEmailHTML(withLink),
+        text: generateEmailText(withLink),
+        headers: {
+          'X-Entity-Ref-ID': options.idempotencyKey || `dog-alert-${templateData.user.email}-${Date.now()}`,
+          'List-Unsubscribe': `<${withLink.unsubscribeUrl}>, <mailto:${EMAIL_CONFIG.replyTo}?subject=unsubscribe>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          'List-ID': 'DogYenta Alerts <alerts.dogyenta.com>',
+        },
+        tags: [
+          { name: 'type', value: 'dog-alert' },
+          { name: 'user', value: templateData.user.email.replace(/[^a-zA-Z0-9]/g, '_') },
+          { name: 'matches', value: templateData.matches.length.toString() },
+        ],
+      };
+      if (options.reuse) options.reuse.request = request;
+    }
+
     // Send email via Resend
     console.log('📤 Calling Resend API to send alert');
-    const result = await resend.emails.send({
-      from: EMAIL_CONFIG.from,
-      to: [templateData.user.email],
-      replyTo: EMAIL_CONFIG.replyTo,
-      subject: generateEmailSubject(templateData),
-      html: htmlContent,
-      text: textContent,
-      headers: {
-        'X-Entity-Ref-ID': `dog-alert-${templateData.user.email}-${Date.now()}`,
-        'List-Unsubscribe': `<${withLink.unsubscribeUrl}>, <mailto:${EMAIL_CONFIG.replyTo}?subject=unsubscribe>`,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        'List-ID': 'DogYenta Alerts <alerts.dogyenta.com>',
-      },
-      tags: [
-        { name: 'type', value: 'dog-alert' },
-        { name: 'user', value: templateData.user.email.replace(/[^a-zA-Z0-9]/g, '_') },
-        { name: 'matches', value: templateData.matches.length.toString() },
-      ],
-    },
-    // With a key, Resend will not deliver a second email under the same key
-    // for 24 hours (see lib/email/send-once.ts).
-    options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined);
+    const result = await resend.emails.send(
+      request,
+      // With a key, Resend will not deliver a second email under the same key
+      // for 24 hours (see lib/email/send-once.ts).
+      options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined
+    );
 
     console.log('📥 Resend API response:', {
       hasError: !!result.error,

@@ -2,8 +2,10 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import {
   alertIdempotencyKey,
   easternDate,
+  claimedButNeverSent,
   hasTimeForAnotherUser,
   isIdempotencyConflict,
+  isSameEasternDay,
 } from '@/lib/email/send-once';
 import { toEmailDogMatch } from '@/lib/email/alert-matches';
 
@@ -28,6 +30,30 @@ describe('send-once rules', () => {
     expect(alertIdempotencyKey(USER_ID, new Date('2027-01-06T17:00:00Z'))).not.toBe(key);
     expect(alertIdempotencyKey('another-user', run)).not.toBe(key);
     expect(key.length).toBeLessThanOrEqual(256);
+  });
+
+  it('compares days in US Eastern time, not UTC', () => {
+    const sent = new Date('2027-01-05T17:00:00Z');
+    // 02:00 UTC the next day is 9pm the same day in New York.
+    expect(isSameEasternDay(sent, new Date('2027-01-06T02:00:00Z'))).toBe(true);
+    expect(isSameEasternDay(sent, new Date('2027-01-06T17:00:00Z'))).toBe(false);
+    // 03:00 UTC is still the previous Eastern day.
+    expect(isSameEasternDay(new Date('2027-01-05T03:00:00Z'), sent)).toBe(false);
+  });
+
+  it('flags a recent claim that has no send, and nothing else', () => {
+    const now = new Date('2027-01-05T17:00:00Z');
+    const claim = '2027-01-04T17:00:03.000+00:00';
+    expect(claimedButNeverSent(claim, null, now)).toBe(true);
+    expect(claimedButNeverSent(claim, '2027-01-03T17:00:05.000+00:00', now)).toBe(true);
+    // The send is logged just after the claim; an overlapping run may have logged it just before.
+    expect(claimedButNeverSent(claim, '2027-01-04T17:00:05.000+00:00', now)).toBe(false);
+    expect(claimedButNeverSent(claim, '2027-01-04T16:50:00.000+00:00', now)).toBe(false);
+    expect(claimedButNeverSent(claim, '2027-01-04T16:40:00.000+00:00', now)).toBe(true);
+    // Never sent, or older than the three-day window.
+    expect(claimedButNeverSent(null, null, now)).toBe(false);
+    expect(claimedButNeverSent('2027-01-01T17:00:03.000+00:00', null, now)).toBe(false);
+    expect(claimedButNeverSent('not a date', null, now)).toBe(false);
   });
 
   it('recognises both of Resend\'s idempotency conflicts and nothing else', () => {
@@ -93,6 +119,36 @@ describe('sendDogMatchAlert and the idempotency key', () => {
 
     expect(result.success).toBe(true);
     expect(resendSendMock.mock.calls[0][1]).toEqual({ idempotencyKey: key });
+  });
+
+  it('sends exactly the same request on a retry that shares the reuse object', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-05T17:00:00Z'), toFake: ['Date'] });
+    const options = { idempotencyKey: 'dog-alert/x/2027-01-05', reuse: {} };
+    const alert = data();
+
+    await sendDogMatchAlert(alert, options);
+    // Later attempt: the clock has moved, which changes a freshly built token.
+    vi.setSystemTime(new Date('2027-01-05T18:30:00Z'));
+    await sendDogMatchAlert(alert, options);
+    vi.useRealTimers();
+
+    const [first, second] = resendSendMock.mock.calls.map((call) => call[0]);
+    expect(second).toEqual(first);
+    expect(first.headers['X-Entity-Ref-ID']).toBe('dog-alert/x/2027-01-05');
+    expect(JSON.stringify(first.headers['X-Entity-Ref-ID'])).not.toContain('@');
+  });
+
+  it('builds a different request each time without a reuse object (why the cron passes one)', async () => {
+    vi.useFakeTimers({ now: new Date('2027-01-05T17:00:00Z'), toFake: ['Date'] });
+    const alert = data();
+
+    await sendDogMatchAlert(alert, { idempotencyKey: 'dog-alert/x/2027-01-05' });
+    vi.setSystemTime(new Date('2027-01-05T18:30:00Z'));
+    await sendDogMatchAlert(alert, { idempotencyKey: 'dog-alert/x/2027-01-05' });
+    vi.useRealTimers();
+
+    const [first, second] = resendSendMock.mock.calls.map((call) => call[0]);
+    expect(second.html).not.toEqual(first.html);
   });
 
   it('sends without options when no key is given', async () => {

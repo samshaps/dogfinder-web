@@ -125,5 +125,11 @@ export interface EmailServiceResponse {
    * delivered by this call, and nothing should be retried.
    */
   duplicate?: boolean;
+  /**
+   * True when it is not known whether an email was delivered: Resend refused a
+   * repeat after an earlier attempt in the same run had failed, or another
+   * request under the same key was still in progress when the retries ran out.
+   */
+  outcomeUnknown?: boolean;
 }
 
