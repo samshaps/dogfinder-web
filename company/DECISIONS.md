@@ -16,6 +16,18 @@ Format:
 
 ---
 
+## 2026-12-31 — Departments forecast their contribution and are held to it
+- Decided by: Sam
+- Decision: each department forecasts what it will contribute to the top-line
+  numbers for Q1 and is held to it. The CEO set the method in `FORECASTS.md`:
+  the CMO forecasts reach, the CPO conversion and retention, the CTO
+  availability and delivery dates, and the CEO the total. First forecasts by
+  5 January, one revision by 22 January on real data, then fixed; weekly
+  forecast against actual; monthly review.
+- Why: targets alone say where the company should end up; forecasts say who
+  is responsible for which part.
+- Limit: no actual figures exist until scorecard access is in place.
+
 ## 2026-12-31 — CMO's first proposals
 - Decided by: CEO
 - Decision: accepted all three, in this order. (1) Search measurement and one

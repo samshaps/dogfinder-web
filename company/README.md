@@ -61,3 +61,8 @@ real work than it can carry.
   unsure, ask the CEO; the CEO asks Sam.
 - **Keep these files true.** If you find STATE.md is out of date, fix it in the
   same change as your work.
+
+## Forecasts
+
+Each department forecasts its contribution to the top-line numbers and is
+held to it. Method and timetable: `FORECASTS.md`. Forecasts: `forecasts/`.
