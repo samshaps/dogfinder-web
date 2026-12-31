@@ -88,7 +88,8 @@ export async function sendDogMatchAlert(
         headers: {
           'X-Entity-Ref-ID': options.idempotencyKey || `dog-alert-${templateData.user.email}-${Date.now()}`,
           'List-Unsubscribe': `<${withLink.unsubscribeUrl}>, <mailto:${EMAIL_CONFIG.replyTo}?subject=unsubscribe>`,
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          // No List-Unsubscribe-Post: the unsubscribe page does not accept the one-click POST,
+          // so a mail client would report success when nothing had happened.
           'List-ID': 'DogYenta Alerts <alerts.dogyenta.com>',
         },
         tags: [
