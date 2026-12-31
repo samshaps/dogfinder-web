@@ -16,6 +16,23 @@ Format:
 
 ---
 
+## 2026-12-31 — CPO brought on
+- Decided by: Sam
+- Decision: bring on the CPO now. Its first assignment, set by the CEO, is to
+  accept or send back the user-visible changes in the alert email stack, give
+  a recommendation on three product questions (unsubscribe also cancelling
+  billing, lapsed payments still receiving alerts, the stated send time), and
+  list what access the weekly scorecard needs.
+- Why: governance gives acceptance of user-visible changes to the CPO, and a
+  reviewed stack was waiting on it.
+
+## 2026-12-31 — Whether `staging` shares the production database: CTO to find out
+- Decided by: Sam
+- Decision: Sam does not know. The CTO checks once access to Supabase and
+  Vercel settings exists, before anything is tested on `staging` that could
+  email real people.
+- Why: Sam's instruction.
+
 ## 2026-12-31 — Code review of the alert email stack is complete
 - Decided by: CEO
 - Decision: PRs #8, #9, #12, #13 and #14 (and #11 with #6) have passed
