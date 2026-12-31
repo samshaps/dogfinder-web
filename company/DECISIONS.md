@@ -16,6 +16,12 @@ Format:
 
 ---
 
+## 2026-12-31 — Board updates to Sam are to be brief
+- Decided by: Sam
+- Decision: updates to Sam are a line of status and a short list of what
+  needs Sam. Detail goes in `reports/`. No message per agent report.
+- Why: Sam found the first day's updates far too verbose for a board.
+
 ## 2026-12-31 — CPO accepts the alert email stack for `staging`, with two send-backs before `main`
 - Decided by: CPO (acceptance), CEO (sequencing)
 - Decision: PRs #8 to #14 are accepted for `staging`. Before promotion to

@@ -44,6 +44,13 @@ What each role is doing until the next update
 
 Lead with what needs Sam. If nothing does, say so in the first line.
 
+**Keep what Sam is sent short.** Sam's instruction, 2026-12-31: the first
+day's updates were far too verbose for a board. The message to Sam is one
+line of status and a numbered list of what needs Sam, under about 120 words.
+The format above is for the report file, which holds the detail. Between
+check-ins, message Sam only when something needs Sam's decision or is an
+escalation under GOVERNANCE.md. Do not relay each agent report.
+
 ## Open questions for Sam
 
 Answers go in DECISIONS.md, then the question is removed from this list.
