@@ -635,9 +635,6 @@ function safeHttpUrl(value: unknown): string | null {
   }
 }
 
-// Defaults used when a listing has no shelter name: 'Unknown Shelter' comes from
-// lib/dogProviders.ts and /api/dogs, 'Local Shelter' from the email mapping.
-
 /**
  * The shelter's name, or null when it is missing or one of the placeholders.
  * Every place that prints a shelter name must go through this, so a reader is

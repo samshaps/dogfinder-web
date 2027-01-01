@@ -158,6 +158,19 @@ step and no alert email. Stored `/adopt` listings are keyed on the blocklist and
 checked again when read, so nothing stored before the change is shown. Emails
 already sent cannot be changed.
 
+Write the ids plainly, for example `1234,5678`. Quotes, brackets, spaces,
+semicolons and `|` are tolerated; anything else is logged as a count of entries
+that are not plain ids, and should be fixed.
+
+**Not removed automatically:** AI-inferred traits already stored for that
+organisation's dogs stay in the `dog_cache` table (column `traits_inferred`,
+keyed by dog id). They are no longer read, because the dogs are no longer
+returned, but the rows remain. To purge them, whoever holds production database
+access deletes the rows for that organisation's dog ids by hand. The table does
+not record which organisation a dog belongs to, so the ids have to come from the
+provider; clearing `traits_inferred` for every row is the blunt alternative (the
+traits are worked out again when a dog is next searched).
+
 To put an organisation back, remove its id and redeploy.
 
 ## ⏰ Cron Jobs

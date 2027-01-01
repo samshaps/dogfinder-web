@@ -273,6 +273,33 @@ describe('email alert cron regressions', () => {
       }
     );
 
+    it.each(['javascript:alert(1)', 'data:text/html,x', 'ftp://files.example.org/'])(
+      'the email itself refuses to link an organisation website of %s, even when handed one',
+      async (url) => {
+        // Built by hand, not through toEmailDogMatch, so only the template's own check stands in the way.
+        const match = { ...toEmailDogMatch(apiDog()), shelter: { name: 'Happy Tails Rescue', url } };
+
+        const result = await sendDogMatchAlert(templateData([match]));
+        expect(result.success).toBe(true);
+        const { html, text } = resendSendMock.mock.calls[0][0];
+
+        expect(html).toContain('From: Happy Tails Rescue');
+        expect(html).not.toContain(url);
+        expect(text).not.toContain(url);
+      }
+    );
+
+    it('keeps an organisation name on one line in the text version', async () => {
+      const match = { ...toEmailDogMatch(apiDog()), shelter: { name: 'Happy Tails\r\nSubject: injected\n\nRescue' } };
+
+      await sendDogMatchAlert(templateData([match]));
+      const { text, html } = resendSendMock.mock.calls[0][0];
+
+      expect(html).toContain('From: Happy Tails Subject: injected Rescue');
+      expect(text).toContain('From: Happy Tails Subject: injected Rescue');
+      expect(text).not.toMatch(/Happy Tails\s*\n/);
+    });
+
     it('credits the listings as "Powered by RescueGroups.org", linked, in the footer of both versions', async () => {
       await sendDogMatchAlert(templateData([toEmailDogMatch(apiDog())]));
 

@@ -50,7 +50,7 @@ describe('buildFactPack', () => {
 });
 
 describe('parseMatchDogsRequest', () => {
-  const dog = { id: 7, name: 'Buddy', breeds: ['Husky'], age: 'adult', size: 'large', energy: 'high', temperament: ['playful'], location: { distanceMi: 3 } };
+  const dog = { id: 7, name: 'Buddy', breeds: ['Husky'], age: 'adult', size: 'large', energy: 'high', temperament: ['playful'], location: { distanceMi: 3 }, shelter: { name: 'Happy Tails' } };
   const parse = (body: unknown) => {
     const parsed = parseMatchDogsRequest(body);
     if (!parsed.ok) throw new Error('refused');
@@ -104,7 +104,47 @@ describe('parseMatchDogsRequest', () => {
   });
 
   it('tolerates a dog with fields missing', () => {
-    expect(parse({ userPreferences: {}, dogs: [{ id: '1' }] }).dogs).toHaveLength(1);
+    expect(parse({ userPreferences: {}, dogs: [{ id: '1', shelter: { name: 'Happy Tails' } }] }).dogs).toHaveLength(1);
+  });
+
+  describe('a dog that may not be shown does not reach the AI step', () => {
+    const saved = process.env.RESCUEGROUPS_BLOCKED_ORG_IDS;
+    afterEach(() => {
+      if (saved === undefined) delete process.env.RESCUEGROUPS_BLOCKED_ORG_IDS;
+      else process.env.RESCUEGROUPS_BLOCKED_ORG_IDS = saved;
+    });
+
+    it.each([
+      ['no organisation at all', undefined],
+      ['an empty name', { name: '' }],
+      ['a stand-in name', { name: 'Unknown Shelter' }],
+      ['a name with no letter or digit', { name: ' - ' }],
+      ['an organisation that is not an object', 'Happy Tails'],
+    ])('leaves out a dog with %s, and counts it apart from malformed dogs', (_label, shelter) => {
+      const parsed = parse({ userPreferences: {}, dogs: [dog, { ...dog, id: 8, shelter }] });
+      expect(parsed.dogs.map((d) => d.id)).toEqual(['7']);
+      expect(parsed.notListable).toBe(1);
+      expect(parsed.droppedDogs).toBe(0);
+    });
+
+    it('keeps the organisation ids with the dog, as text', () => {
+      const parsed = parse({ userPreferences: {}, dogs: [{ ...dog, shelter: { id: 12, allIds: [12, '34'], name: 'Happy Tails', surprise: 'x' } }] });
+      expect(parsed.dogs[0].shelter).toEqual({ id: '12', allIds: ['12', '34'], name: 'Happy Tails' });
+    });
+
+    it('leaves out every dog of a blocked organisation, by either id', () => {
+      process.env.RESCUEGROUPS_BLOCKED_ORG_IDS = '34';
+      const parsed = parse({
+        userPreferences: {},
+        dogs: [
+          { ...dog, id: 1, shelter: { id: '12', name: 'Happy Tails' } },
+          { ...dog, id: 2, shelter: { id: 34, name: 'Second Chance' } },
+          { ...dog, id: 3, shelter: { id: '12', allIds: ['12', '34'], name: 'Shared Dog Rescue' } },
+        ],
+      });
+      expect(parsed.dogs.map((d) => d.id)).toEqual(['1']);
+      expect(parsed.notListable).toBe(2);
+    });
   });
 
   it('counts the dogs it leaves out', () => {

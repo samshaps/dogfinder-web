@@ -223,24 +223,13 @@ function mapRescueGroupsAnimalToDog(
     state: orgState,
     tags: [],
     url: (() => {
-      // Try animal's direct adoption URL first
-      console.log(`[RescueGroups] Animal ${animal.id} attrs.adoptionUrl:`, attrs.adoptionUrl, 'attrs.url:', attrs.url);
-      if (attrs.adoptionUrl) {
-        console.log(`[RescueGroups] Using animal adoptionUrl for ${animal.id}:`, attrs.adoptionUrl);
-        return attrs.adoptionUrl;
-      }
-      // Try animal's general URL field
-      if (attrs.url) {
-        console.log(`[RescueGroups] Using animal url for ${animal.id}:`, attrs.url);
-        return attrs.url;
-      }
-      
-      // Try to find organization relationship - check multiple possible field names
-      // The actual relationship name is "orgs" (plural) and it's an array
+      // The animal's own adoption address first, then its general address.
+      if (attrs.adoptionUrl) return attrs.adoptionUrl;
+      if (attrs.url) return attrs.url;
+
+      // Otherwise the organisation's: the relationship is "orgs", an array.
       let orgId: string | undefined;
-      
       if (rel.orgs?.data && Array.isArray(rel.orgs.data) && rel.orgs.data.length > 0 && rel.orgs.data[0]?.id) {
-        // orgs.data is an array, take the first one
         orgId = String(rel.orgs.data[0].id);
       } else if (rel.organization?.data?.id) {
         orgId = String(rel.organization.data.id);
@@ -251,28 +240,13 @@ function mapRescueGroupsAnimalToDog(
       } else if (attrs.orgId) {
         orgId = String(attrs.orgId);
       }
-      
-      if (orgId && indexes?.orgsById) {
-        const org = indexes.orgsById.get(orgId);
-        if (org) {
-          // Try adoptionUrl first
-          if (org.adoptionUrl) {
-            console.log(`[RescueGroups] Using org adoptionUrl for animal ${animal.id} (org ${orgId}):`, org.adoptionUrl);
-            return org.adoptionUrl;
-          }
-          // Fallback to org's general website URL
-          if (org.url) {
-            console.log(`[RescueGroups] Using org website URL for animal ${animal.id} (org ${orgId}):`, org.url);
-            return org.url;
-          }
-          console.log(`[RescueGroups] Org ${orgId} has no adoptionUrl or url, org data:`, org);
-        }
-      } else {
-        console.error(`[RescueGroups] ERROR: No org ID found for animal ${animal.id}. Available relationships:`, Object.keys(rel || {}));
-      }
-      
-      // No valid URL found - return empty string (will need to be handled by frontend)
-      console.error(`[RescueGroups] ERROR: No adoption URL found for animal ${animal.id}`);
+
+      const org = orgId ? indexes?.orgsById?.get(orgId) : undefined;
+      if (org?.adoptionUrl) return org.adoptionUrl;
+      if (org?.url) return org.url;
+
+      // None found: the page and the email handle a listing with no link.
+      // Nothing is logged here: a line per animal would print organisation data.
       return '';
     })(),
     shelter: (() => {
@@ -301,7 +275,25 @@ function mapRescueGroupsAnimalToDog(
           url = httpUrl(org.url) ?? undefined;
         }
       }
-      return { ...(orgId ? { id: orgId } : {}), name, ...(url ? { url } : {}), email, phone };
+      // Every organisation the animal is tied to, so that blocking any one of them removes it.
+      const allIds = [
+        ...(Array.isArray(rel.orgs?.data) ? rel.orgs.data.map((ref) => ref?.id) : []),
+        rel.organization?.data?.id,
+        rel.org?.data?.id,
+        attrs.organizationId,
+        attrs.orgId,
+      ]
+        .filter((id) => id !== undefined && id !== null && id !== '')
+        .map(String)
+        .filter((id, i, all) => all.indexOf(id) === i);
+      return {
+        ...(orgId ? { id: orgId } : {}),
+        ...(allIds.length > 1 || (allIds.length === 1 && allIds[0] !== orgId) ? { allIds } : {}),
+        name,
+        ...(url ? { url } : {}),
+        email,
+        phone,
+      };
     })(),
     description: sanitizedDescription || undefined,
   };
@@ -550,32 +542,12 @@ export class RescueGroupsDogProvider implements DogProvider {
       }
     }
 
-    // Debug logging to diagnose photo mapping issues
-    const sampleAnimal = animals[0];
+    // Counts only: nothing about an animal or an organisation.
     console.log('[RescueGroups] Response summary:', {
       animalsCount: animals.length,
       includedCount: Array.isArray(json.included) ? json.included.length : 0,
-      picturesIncluded: Array.isArray(json.included)
-        ? json.included.filter((i) => i.type === 'pictures').length
-        : 0,
-      orgsIncluded: Array.isArray(json.included)
-        ? json.included.filter((i) => i.type === 'orgs').length
-        : 0,
-      picturesByIdSize: picturesById.size,
-      orgsByIdSize: orgsById.size,
-      sampleAnimal: sampleAnimal
-        ? {
-            id: sampleAnimal.id,
-            hasPicturesRel: !!sampleAnimal.relationships?.pictures?.data,
-            picturesRelCount: Array.isArray(sampleAnimal.relationships?.pictures?.data)
-              ? sampleAnimal.relationships.pictures.data.length
-              : 0,
-            hasOrgRel: !!sampleAnimal.relationships?.organization?.data,
-            orgRelId: sampleAnimal.relationships?.organization?.data?.id,
-            allRelationships: Object.keys(sampleAnimal.relationships || {}),
-            relationshipsFull: sampleAnimal.relationships,
-          }
-        : null,
+      picturesIncluded: picturesById.size,
+      orgsIncluded: orgsById.size,
     });
 
     // Listings with no organisation name, or from an organisation that asked to be

@@ -29,6 +29,8 @@ export interface Dog {
   shelter: {
     /** The provider's id for the organisation. Used to remove an organisation on request. */
     id?: string;
+    /** Every organisation the animal belongs to, when there is more than one. */
+    allIds?: string[];
     name: string;
     /** The organisation's own website, when the provider gives one and it is an http(s) address. */
     url?: string;

@@ -16,6 +16,7 @@
  * send: a listing has one or two breeds, a short name and a handful of tags.
  */
 import { z } from 'zod';
+import { blockedOrgIds, whyNotListable } from '@/lib/listing-attribution';
 
 export const REQUEST_LIMITS = {
   dogs: 200,
@@ -57,6 +58,13 @@ const looseNumber = z.preprocess(
 const looseBoolean = z.boolean().optional().catch(undefined);
 const looseLevel = z.enum(['low', 'med', 'high']).optional().catch(undefined);
 
+/** An organisation id as text; anything else is left out. */
+const looseId = z
+  .union([z.string(), z.number()])
+  .transform((value) => String(value).slice(0, 64))
+  .optional()
+  .catch(undefined);
+
 const DogSchema = z
   .object({
     id: z.union([z.string(), z.number()]).transform((value) => String(value).slice(0, 64)),
@@ -86,7 +94,8 @@ const DogSchema = z
     url: looseText(L.url),
     urlFallbackNote: looseText(300),
     shelter: z
-      .object({ name: looseText(L.name), email: looseText(L.name), phone: looseText(L.shortText) })
+      // The organisation ids stay with the dog so the blocklist can be applied to it.
+      .object({ id: looseId, allIds: z.array(looseId).max(20).optional().catch(undefined), name: looseText(L.name), email: looseText(L.name), phone: looseText(L.shortText) })
       .strip()
       .optional()
       .catch(undefined),
@@ -122,7 +131,7 @@ type ParsedPreferences = z.infer<typeof UserPreferencesSchema>;
 
 export type MatchDogsRequest =
   | { ok: false }
-  | { ok: true; userPreferences: ParsedPreferences; dogs: ParsedDog[]; droppedDogs: number };
+  | { ok: true; userPreferences: ParsedPreferences; dogs: ParsedDog[]; droppedDogs: number; notListable: number };
 
 /** Drop keys whose value is undefined, so "not given" looks the same however it arrived. */
 function compact<T extends object>(value: T): T {
@@ -143,13 +152,27 @@ export function parseMatchDogsRequest(body: unknown): MatchDogsRequest {
   if (!preferences.success) return { ok: false };
 
   const usable: ParsedDog[] = [];
+  const blocked = blockedOrgIds();
+  let notListable = 0;
   for (const dog of dogs) {
     const parsed = DogSchema.safeParse(dog);
     if (parsed.success) {
       const clean = compact(parsed.data);
       if (clean.shelter) clean.shelter = compact(clean.shelter);
+      // The same rule as everywhere a dog is shown: it names its organisation, and the
+      // organisation has not asked to be removed. Otherwise it does not reach the AI step.
+      if (whyNotListable(clean, blocked)) {
+        notListable++;
+        continue;
+      }
       usable.push(clean);
     }
   }
-  return { ok: true, userPreferences: compact(preferences.data), dogs: usable, droppedDogs: dogs.length - usable.length };
+  return {
+    ok: true,
+    userPreferences: compact(preferences.data),
+    dogs: usable,
+    droppedDogs: dogs.length - usable.length - notListable,
+    notListable,
+  };
 }

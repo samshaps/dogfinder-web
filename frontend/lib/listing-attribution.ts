@@ -18,24 +18,52 @@ export const LISTINGS_CREDIT_URL = 'https://rescuegroups.org/';
 export const BLOCKED_ORGS_ENV = 'RESCUEGROUPS_BLOCKED_ORG_IDS';
 
 /** Names that stand in for a missing organisation name. None of them is ever shown. */
-const PLACEHOLDER_NAMES = new Set(['unknown shelter', 'local shelter', 'local rescue', 'unknown', 'n/a']);
+const PLACEHOLDER_NAMES = new Set([
+  'unknown shelter', 'local shelter', 'local rescue', 'unknown', 'n/a', 'na', 'none', 'null', 'undefined', 'tbd',
+]);
 
-/** The organisation's name, or null when it is missing or a placeholder. */
+/** Characters that take no space on screen, so a name made only of them looks empty. */
+const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g;
+
+/**
+ * The organisation's name on one line, or null when it is missing, a placeholder,
+ * or has no letter or digit in it.
+ */
 export function organisationName(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const name = value.trim();
+  const name = value.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
   if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return null;
+  if (!/[\p{L}\p{N}]/u.test(name)) return null;
   return name;
 }
 
-/** The blocked organisation ids, read from the environment each time it is asked. */
+/** One id in the form ids are compared in: as text, with leading zeros of a number dropped. */
+function normaliseId(id: unknown): string {
+  const text = String(id).trim();
+  return /^\d+$/.test(text) ? text.replace(/^0+(?=\d)/, '') : text;
+}
+
+const PLAIN_ID = /^[A-Za-z0-9_-]+$/;
+let lastWarnedFor: string | null = null;
+
+/**
+ * The blocked organisation ids, read from the environment each time it is asked.
+ * Quotes and brackets around the ids are ignored, and commas, semicolons, bars
+ * and spaces all separate them, so a list pasted as JSON still works. An entry
+ * that is still not a plain id is kept as written and counted in one warning.
+ */
 export function blockedOrgIds(): Set<string> {
-  return new Set(
-    (process.env[BLOCKED_ORGS_ENV] ?? '')
-      .split(/[\s,;]+/)
-      .map((id) => id.trim())
-      .filter(Boolean),
-  );
+  const raw = process.env[BLOCKED_ORGS_ENV] ?? '';
+  const entries = raw
+    .replace(/["'`\[\](){}]/g, ' ')
+    .split(/[\s,;|]+/)
+    .filter(Boolean);
+  const notPlain = entries.filter((entry) => !PLAIN_ID.test(entry)).length;
+  if (notPlain > 0 && lastWarnedFor !== raw) {
+    lastWarnedFor = raw;
+    console.warn(`[listings] ${BLOCKED_ORGS_ENV} has entries that are not plain ids`, { count: notPlain });
+  }
+  return new Set(entries.map(normaliseId));
 }
 
 /** The blocklist as one stable string, for use in a cache key. */
@@ -43,13 +71,20 @@ export function blockedOrgIdsKey(): string {
   return [...blockedOrgIds()].sort().join(',');
 }
 
-type WithShelter = { shelter?: { id?: unknown; name?: unknown } | null };
+type WithShelter = { shelter?: { id?: unknown; allIds?: unknown; name?: unknown } | null } | null | undefined;
 
-/** Why a listing may not be shown, or null when it may. */
+/** Every organisation id a listing carries: the one shown, and any others the animal belongs to. */
+function organisationIds(dog: WithShelter): string[] {
+  const shelter = dog?.shelter;
+  if (!shelter) return [];
+  const ids = [shelter.id, ...(Array.isArray(shelter.allIds) ? shelter.allIds : [])];
+  return ids.filter((id) => typeof id === 'string' || typeof id === 'number').map(normaliseId);
+}
+
+/** Why a listing may not be shown, or null when it may. Blocked if any of its organisations is blocked. */
 export function whyNotListable(dog: WithShelter, blocked: Set<string> = blockedOrgIds()): 'no-organisation-name' | 'blocked-organisation' | null {
-  const id = dog.shelter?.id;
-  if (id !== undefined && id !== null && blocked.has(String(id))) return 'blocked-organisation';
-  if (!organisationName(dog.shelter?.name)) return 'no-organisation-name';
+  if (organisationIds(dog).some((id) => blocked.has(id))) return 'blocked-organisation';
+  if (!organisationName(dog?.shelter?.name)) return 'no-organisation-name';
   return null;
 }
 

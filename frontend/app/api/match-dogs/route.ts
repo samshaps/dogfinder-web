@@ -64,6 +64,9 @@ export async function POST(request: NextRequest) {
     if (parsed.droppedDogs > 0) {
       console.warn(`[${requestId}] ${parsed.droppedDogs} dog(s) left out: not in the expected form`);
     }
+    if (parsed.notListable > 0) {
+      console.warn(`[${requestId}] ${parsed.notListable} dog(s) left out: no organisation name, or a blocked organisation`);
+    }
 
     console.log('✅ Validation passed');
     // Dev-friendly defaults to avoid empty zipCodes causing validation failures during local testing
