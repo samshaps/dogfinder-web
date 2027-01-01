@@ -16,6 +16,22 @@ Format:
 
 ---
 
+## 2027-01-01 — Listings provider's terms read; attribution and removal built
+- Decided by: CEO (work); Sam (the items marked)
+- Finding: the CMO read the provider's public API terms (a non-lawyer
+  reading, clauses quoted in `reports/2026-12-31-cmo-rescuegroups-terms.md`).
+  Pages open to search engines, daily caching, our request volume and a paid
+  tier read as allowed. Four requirements were not met: naming each dog's
+  organisation with a link, declaring AI use in the key details, being able
+  to remove one organisation within a business day, and having a privacy
+  policy. These apply to the live product, not only the new pages.
+- Decision: built and merged to `staging` (#26, #27, #28, each reviewed; CPO
+  accepted): organisation named and linked on every card and email, listings
+  with no named organisation no longer shown, the provider credited, and a
+  blocklist that removes an organisation on redeploy.
+- With Sam: checking and updating the key details, a privacy policy, and
+  whether to write to the provider about AI opt-outs, paid alerts and ads.
+
 ## 2026-12-31 — Site basics and the first tier of `/adopt` pages merged to `staging`
 - Decided by: CEO, under Sam's instruction that the CEO performs `staging` merges
 - Decision: merged #24 (robots, sitemap, canonical tags, titles; non-production
