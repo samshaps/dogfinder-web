@@ -15,6 +15,7 @@ import { getExpansionNotes } from './normalization';
 import { isFeatureEnabled } from './featureFlags';
 import { getInferredTraitsBatch } from './inference/trait-storage';
 import { COPY_MAX } from './constants/copyLimits';
+import { AiFailureTally } from './ai-error-log';
 
 /**
  * Main Matching Flow
@@ -100,11 +101,13 @@ export async function processDogMatching(
   
   // Step 8: Generate AI explanations for top matches
   console.log('🤖 Generating AI explanations for top matches...');
+  // AI failures are counted and reported in one line for the request.
+  const aiFailures = new AiFailureTally();
   const topMatchesWithReasons = await Promise.all(
     topMatches.map(async (analysis, index) => {
       const dog = topDogs[index];
       try {
-        const reasoning = await generateTop3Reasoning(dog, analysis, effectivePrefs, { useAi });
+        const reasoning = await generateTop3Reasoning(dog, analysis, effectivePrefs, { useAi, failures: aiFailures });
         return {
           ...analysis,
           reasons: {
@@ -112,7 +115,7 @@ export async function processDogMatching(
           }
         };
       } catch (error) {
-        console.warn('Failed to generate reasoning for', dog.name, error);
+        aiFailures.record(error);
         return {
           ...analysis,
           reasons: {
@@ -124,6 +127,8 @@ export async function processDogMatching(
     })
   );
   
+  aiFailures.report('match reasons');
+
   // Step 9: No AI explanations for all matches
   console.log('🛑 Skipping AI explanations for all matches.');
   const allMatchesWithReasons = sortedAnalyses.map((analysis) => ({

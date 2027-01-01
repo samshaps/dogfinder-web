@@ -9,6 +9,7 @@ import { buildReasoningMessages } from './reasoning-messages';
 import { runTextResponse, isOpenAIConfigured } from './openai-client';
 import { sanitizeDescription } from './utils/description-sanitizer';
 import { getDogPronouns, applyDogPronouns, normalizeDogGender } from './utils/pronouns';
+import { AiFailureTally, describeAiError } from './ai-error-log';
 
 /**
  * Explanation Layer
@@ -179,7 +180,7 @@ function parseJSONResponse(response: string): any {
     
     return JSON.parse(cleaned);
   } catch (error) {
-    console.warn('Failed to parse JSON response:', error);
+    console.warn('Failed to parse JSON response:', error instanceof Error ? error.name : 'unknown error');
     return null;
   }
 }
@@ -191,7 +192,7 @@ export async function generateTop3Reasoning(
   dog: Dog, 
   analysis: DogAnalysis, 
   effectivePrefs: EffectivePreferences,
-  options: { useAi?: boolean } = {}
+  options: { useAi?: boolean; /** Counts AI failures, so the caller reports them once. */ failures?: AiFailureTally } = {}
 ): Promise<{ primary: string; additional: string[]; concerns: string[] }> {
   const useAi = options.useAi !== false;
   const BODY_CAP = COPY_MAX.TOP - 1; // leave room to append final period
@@ -209,30 +210,11 @@ export async function generateTop3Reasoning(
   const shelterDescription = dog.rawDescription || '';
   const sanitizedDescription = shelterDescription ? sanitizeDescription(shelterDescription) : '';
   const hasDescription = sanitizedDescription.length > 0;
-  const descriptionSnippet = hasDescription 
-    ? shelterDescription.substring(0, 50).replace(/\s+/g, ' ')
-    : '';
-  // Simple hash for deduplication (works in both browser and Node)
-  const descriptionHash = hasDescription 
-    ? (() => {
-        let hash = 0;
-        const str = shelterDescription.substring(0, 100);
-        for (let i = 0; i < str.length; i++) {
-          const char = str.charCodeAt(i);
-          hash = ((hash << 5) - hash) + char;
-          hash = hash & hash; // Convert to 32bit integer
-        }
-        return Math.abs(hash).toString(36).substring(0, 16);
-      })()
-    : '';
-  
   if (hasDescription) {
     // eslint-disable-next-line no-console
     console.log('[reasoning] Using shelter description', {
       dogId: dog.id,
       descriptionLength: shelterDescription.length,
-      snippet: descriptionSnippet,
-      hash: descriptionHash
     });
   }
   
@@ -319,7 +301,9 @@ export async function generateTop3Reasoning(
     aiWritten.add(written);
     return written;
   } catch (error) {
-    console.warn('AI reasoning failed, using fallback:', error);
+    // Never the error itself: it carries the provider's response headers and request ids.
+    if (options.failures) options.failures.record(error);
+    else console.warn('AI reasoning failed, using fallback:', JSON.stringify(describeAiError(error)));
   }
   // The built line is returned exactly as built. It is not passed through the
   // checks that tidy AI-written text, because those add and remove words.

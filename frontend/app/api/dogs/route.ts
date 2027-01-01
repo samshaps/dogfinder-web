@@ -7,6 +7,7 @@ import { Dog as SchemaDog } from '@/lib/schemas';
 import { getActiveDogProvider, type SearchDogsParams } from '@/lib/dogProviders';
 import type { Dog as ProviderDog } from '@/lib/api';
 import { readIncludeBreedsParam } from '@/lib/breed-params';
+import { describeAiError } from '@/lib/ai-error-log';
 
 // Canonical map for provider pre-filter (RescueGroups-friendly names only).
 // This is a performance hint — the AI matching layer handles hard filtering.
@@ -157,7 +158,7 @@ export async function GET(request: NextRequest) {
               console.log(`[${requestId}] ✅ Stored inferred traits for ${inferredMap.size} dogs`);
             }
           } catch (error) {
-            console.error(`[${requestId}] ⚠️ Background trait inference failed:`, error);
+            console.error(`[${requestId}] ⚠️ Background trait inference failed:`, JSON.stringify(describeAiError(error)));
             // Don't throw - this is fire-and-forget
           }
         }).catch(() => {

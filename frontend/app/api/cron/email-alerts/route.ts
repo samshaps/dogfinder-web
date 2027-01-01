@@ -21,6 +21,7 @@ import type { EmailServiceResponse } from '@/lib/email/types';
 import { RATE_LIMITS } from '@/lib/email/config';
 import { appConfig } from '@/lib/config';
 import crypto from 'crypto';
+import { describeAiError } from '@/lib/ai-error-log';
 
 // Seconds this function may run. The project is on Vercel Pro with Fluid
 // compute, where the default is 300 and the most a function may ask for is 800.
@@ -459,23 +460,24 @@ async function handleCronJob(request: NextRequest) {
         try {
           const { fetchAIReasoningForDogs } = await import('@/lib/email/service');
           aiReasons = await fetchAIReasoningForDogs((alertSetting as any).user_id, dogsToSend, preferences).catch((err) => {
-            console.warn(`⚠️ AI reasoning fetch failed for user ${userRef}, continuing with fallback:`, describeErrorForLog(err).message);
+            console.warn(`⚠️ AI reasoning fetch failed for user ${userRef}, continuing with fallback:`, JSON.stringify(describeAiError(err)));
             return {};
           });
         } catch (importError) {
-          console.warn(`⚠️ Failed to import fetchAIReasoningForDogs for user ${userRef}:`, describeErrorForLog(importError).message);
+          console.warn(`⚠️ Failed to import fetchAIReasoningForDogs for user ${userRef}:`, JSON.stringify(describeAiError(importError)));
         }
 
         // Convert dogs to email format (normalized Dog -> template)
         const emailMatches = dogsToSend.map((dog: any) => {
           const dogIdStr = String(dog.id);
           const aiReason = aiReasons[dogIdStr] || '';
-          if (!aiReason) {
-            console.log(`⚠️ No AI reasoning for dog ${dogIdStr} (${dog.name || 'unknown'}) - will be omitted from email`);
-          }
-
           return toEmailDogMatch(dog, aiReason);
         });
+        // One line with a count, not one per dog.
+        const withoutReason = emailMatches.filter((match) => !match.reasons?.primary150).length;
+        if (withoutReason > 0) {
+          console.log(`⚠️ ${withoutReason} of ${emailMatches.length} dogs have no AI reason for user ${userRef}; the reason box is left out for them`);
+        }
 
         // Send email alert with retry logic
         console.log(`📧 Sending email alert to user ${userRef} with ${emailMatches.length} matches`);

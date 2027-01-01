@@ -4,6 +4,7 @@ import { UserPreferences, Dog } from '@/lib/schemas';
 import { checkAiBudget } from '@/lib/api/ai-budget';
 import { parseMatchDogsRequest } from '@/lib/api/match-dogs-request';
 import { isOpenAIConfigured } from '@/lib/openai-client';
+import { describeAiError } from '@/lib/ai-error-log';
 
 // The results page sends the dogs from one search. This is several times that.
 const MAX_DOGS_PER_REQUEST = 200;
@@ -144,7 +145,7 @@ export async function POST(request: NextRequest) {
     }, { headers: responseHeaders });
     
   } catch (error) {
-    console.error(`[${requestId}] ❌ API: Dog matching error:`, error);
+    console.error(`[${requestId}] ❌ API: Dog matching error:`, JSON.stringify(describeAiError(error)));
 
     // Return structured error response — no stack trace exposed to clients
     return NextResponse.json(
