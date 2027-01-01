@@ -56,10 +56,10 @@ const AI_TEXT = 'Written by the AI for this adopter.';
 const DENIALS = ['visitor_limit', 'site_ceiling', 'store_unconfigured', 'store_timeout', 'store_error'] as const;
 
 const dogs = [
-  { id: '1', name: 'Buddy', breeds: ['Goldendoodle'], age: 'adult', size: 'medium', energy: 'medium', temperament: ['quiet'], location: { zip: '10001', distanceMi: 10 } },
-  { id: '2', name: 'Max', breeds: ['Husky'], age: 'young', size: 'large', energy: 'high', temperament: ['active'], location: { zip: '10002', distanceMi: 20 } },
-  { id: '3', name: 'Luna', breeds: ['Poodle'], age: 'senior', size: 'small', energy: 'low', temperament: ['quiet'], location: { zip: '10003', distanceMi: 25 } },
-  { id: '4', name: 'Rex', breeds: ['Beagle'], age: 'adult', size: 'medium', energy: 'medium', temperament: ['friendly'], location: { zip: '10004', distanceMi: 5 } },
+  { id: '1', name: 'Buddy', breeds: ['Goldendoodle'], age: 'adult', size: 'medium', energy: 'medium', temperament: ['quiet'], location: { zip: '10001', distanceMi: 10 }, shelter: { name: 'Happy Tails Rescue' } },
+  { id: '2', name: 'Max', breeds: ['Husky'], age: 'young', size: 'large', energy: 'high', temperament: ['active'], location: { zip: '10002', distanceMi: 20 }, shelter: { name: 'Happy Tails Rescue' } },
+  { id: '3', name: 'Luna', breeds: ['Poodle'], age: 'senior', size: 'small', energy: 'low', temperament: ['quiet'], location: { zip: '10003', distanceMi: 25 }, shelter: { name: 'Happy Tails Rescue' } },
+  { id: '4', name: 'Rex', breeds: ['Beagle'], age: 'adult', size: 'medium', energy: 'medium', temperament: ['friendly'], location: { zip: '10004', distanceMi: 5 }, shelter: { name: 'Happy Tails Rescue' } },
 ];
 const userPreferences = { zipCodes: ['10001'], radiusMi: 50, age: ['adult'], size: ['medium'], energy: 'medium', temperament: ['quiet'] };
 

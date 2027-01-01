@@ -89,10 +89,21 @@ const search = () => new RescueGroupsDogProvider().searchDogs({ zip: '78701', pa
 
 describe('the rules', () => {
   it('treats a missing name and every stand-in name as no name', () => {
-    for (const value of [undefined, null, '', '   ', 'Unknown Shelter', 'unknown shelter', ' Local Shelter ', 'Local rescue', 'Unknown', 'N/A', 42, {}]) {
+    const standIns = [
+      undefined, null, '', '   ', 'Unknown Shelter', 'unknown shelter', ' Local Shelter ', 'Local rescue', 'Unknown', 'N/A', 42, {},
+      'NA', 'None', 'null', 'undefined', 'TBD', ' tbd ', '-', '...', '???', '—', '\u200B', '\u200B\uFEFF ', 'N\u200B/A',
+    ];
+    for (const value of standIns) {
       expect(organisationName(value), String(value)).toBeNull();
     }
     expect(organisationName('  Happy Tails Rescue ')).toBe('Happy Tails Rescue');
+    // Real names that look a little like the refused ones are kept.
+    for (const name of ['Nana\'s Rescue', 'None Left Behind', 'K9', '4 Paws', 'Ñandú Rescate', '保護犬の家']) {
+      expect(organisationName(name), name).toBe(name);
+    }
+    // One line, whatever the provider sent.
+    expect(organisationName('Happy\r\nTails\n\tRescue\u2028Inc')).toBe('Happy Tails Rescue Inc');
+    expect(organisationName('Happy\u200B Tails')).toBe('Happy Tails');
   });
 
   it('reads the blocklist from the environment each time, however it is separated', () => {
@@ -103,6 +114,48 @@ describe('the rules', () => {
     expect(blockedOrgIdsKey()).toBe('12,4,77,abc-9');
     process.env[BLOCKED_ORGS_ENV] = '12';
     expect([...blockedOrgIds()]).toEqual(['12']);
+  });
+
+  it.each([
+    ['quoted ids', '"12","34"'],
+    ['single-quoted ids', "'12', '34'"],
+    ['a JSON list', '[12,34]'],
+    ['a JSON list of text', '["12", "34"]'],
+    ['bars', '12|34'],
+    ['semicolons and new lines', '12;\n34'],
+    ['leading zeros', '0012, 034'],
+  ])('reads %s as the two ids, so the list does not quietly block nothing', (_label, value) => {
+    process.env[BLOCKED_ORGS_ENV] = value;
+    expect([...blockedOrgIds()].sort()).toEqual(['12', '34']);
+    expect(whyNotListable({ shelter: { id: '12', name: 'A' } })).toBe('blocked-organisation');
+    expect(whyNotListable({ shelter: { id: 34, name: 'A' } })).toBe('blocked-organisation');
+    expect(whyNotListable({ shelter: { id: '0034', name: 'A' } })).toBe('blocked-organisation');
+    expect(whyNotListable({ shelter: { id: '56', name: 'A' } })).toBeNull();
+    expect(warnings.filter((w) => w.includes('not plain ids'))).toEqual([]);
+  });
+
+  it('warns once, with a count and no values, about entries that are still not plain ids', () => {
+    process.env[BLOCKED_ORGS_ENV] = '12, org=34, 5.6, ok-id_7';
+    blockedOrgIds();
+    blockedOrgIds();
+    const lines = warnings.filter((w) => w.includes('not plain ids'));
+    expect(lines).toEqual([`[listings] ${BLOCKED_ORGS_ENV} has entries that are not plain ids {"count":2}`]);
+    expect(lines.join('')).not.toMatch(/org=34|5\.6/);
+    // The plain ones still work.
+    expect(blockedOrgIds().has('12')).toBe(true);
+    expect(blockedOrgIds().has('ok-id_7')).toBe(true);
+  });
+
+  it('blocks a listing when any of its organisations is blocked, and does not throw on a missing one', () => {
+    process.env[BLOCKED_ORGS_ENV] = '34';
+    expect(whyNotListable({ shelter: { id: '12', allIds: ['12', '34'], name: 'A' } })).toBe('blocked-organisation');
+    expect(whyNotListable({ shelter: { id: '12', allIds: ['12', '56'], name: 'A' } })).toBeNull();
+    expect(whyNotListable({ shelter: { id: '12', allIds: 'not a list', name: 'A' } })).toBeNull();
+    expect(keepListable([null, undefined, { shelter: { id: '12', name: 'A' } }] as never)).toEqual({
+      kept: [{ shelter: { id: '12', name: 'A' } }],
+      noOrganisationName: 2,
+      blockedOrganisation: 0,
+    });
   });
 
   it('says why a listing may not be shown, and counts without naming anything', () => {
@@ -140,6 +193,40 @@ describe('the provider code', () => {
     expect((await search()).items).toEqual([]);
     delete process.env[BLOCKED_ORGS_ENV];
     expect((await search()).items.map((d) => d.id)).toEqual(['1', '2', '4']);
+  });
+
+  it('drops an animal tied to two organisations when the second one is blocked', async () => {
+    const shared = { ...animal('9', 'org-good'), relationships: { orgs: { data: [{ type: 'orgs', id: 'org-good' }, { type: 'orgs', id: 'org-blockme' }] } } };
+    fetchMock.mockResolvedValue(reply({ ...BODY, data: [animal('1', 'org-good'), shared] }));
+    const open = await search();
+    expect(open.items.map((d) => d.id)).toEqual(['1', '9']);
+    expect(open.items[1].shelter).toMatchObject({ id: 'org-good', allIds: ['org-good', 'org-blockme'] });
+    expect('allIds' in open.items[0].shelter).toBe(false);
+
+    process.env[BLOCKED_ORGS_ENV] = 'org-blockme';
+    expect((await search()).items.map((d) => d.id)).toEqual(['1']);
+  });
+
+  it('prints nothing about an animal or an organisation in any log line, with or without link checks', async () => {
+    const logs: string[] = [];
+    for (const level of ['log', 'warn', 'error'] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        logs.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+      });
+    }
+    // Dog 6 has no address of its own and its organisation has a site; dog 7's organisation has none.
+    const noAddress = (id: string, orgId: string) => ({ ...animal(id, orgId), attributes: { name: `Dog ${id}`, breedPrimary: 'Beagle' } });
+    fetchMock.mockResolvedValue(reply({
+      ...BODY,
+      data: [...BODY.data, noAddress('6', 'org-good'), noAddress('7', 'org-nosite'), noAddress('8', 'org-missing')],
+      included: [...BODY.included, org('org-nosite', { name: 'Quiet Paws Rescue', email: 'hello@quietpaws.example.org' })],
+    }));
+    await search();
+    await new RescueGroupsDogProvider().searchDogs({ zip: '78701', page: 1, limit: 20 });
+    const all = logs.join('\n');
+    expect(all).toContain('Response summary');
+    expect(all).not.toMatch(/Quiet Paws|quietpaws|org-nosite|org-missing|Happy Tails|Second Chance|Paws & Co|happytails|secondchance|noname\.example|org-good|org-blockme|org-noname|org-badurl|javascript:/);
+    expect(all).not.toMatch(/relationshipsFull|orgRelId|org data/);
   });
 
   it('logs how many it dropped and why, and nothing about the dogs or the organisations', async () => {

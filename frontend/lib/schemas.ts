@@ -82,6 +82,7 @@ export type Dog = {
   urlFallbackNote?: string;
   shelter?: {
     id?: string;
+    allIds?: string[];
     name: string;
     url?: string;
     email: string;
