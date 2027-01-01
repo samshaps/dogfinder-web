@@ -5,6 +5,7 @@
 
 import { Dog } from '../schemas';
 import { InferredTraits, inferTraitsFromText } from '@/lib/inference/infer-traits';
+import { AiFailureTally } from '@/lib/ai-error-log';
 
 /**
  * Simple hash function for description (works in browser and Node)
@@ -29,6 +30,8 @@ export async function inferDogTraitsBatch(
   batchSize: number = 10
 ): Promise<Map<string, InferredTraits>> {
   const results = new Map<string, InferredTraits>();
+  // AI failures are counted and reported in one line for the batch run.
+  const failures = new AiFailureTally();
   
   // Filter dogs that have descriptions
   const dogsWithDescriptions = dogs.filter(
@@ -52,7 +55,7 @@ export async function inferDogTraitsBatch(
         const traits = await inferTraitsFromText(description, tags);
         return { dogId: dog.id, traits };
       } catch (error) {
-        console.warn(`Error inferring traits for dog ${dog.id}:`, error);
+        failures.record(error);
         return null;
       }
     });
@@ -72,6 +75,7 @@ export async function inferDogTraitsBatch(
     }
   }
   
+  failures.report('trait inference');
   return results;
 }
 

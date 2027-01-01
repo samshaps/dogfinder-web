@@ -159,6 +159,81 @@ describe('alert email: the "Why ... fits" box', () => {
     }
   });
 
+  describe('what is logged when the AI provider refuses every call', () => {
+    const SECRET_LISTING_TEXT = 'Biscuit was surrendered by a family on Elm Street and loves tennis balls';
+    /** An error shaped like the AI client's: the whole response travels on it. */
+    const providerError = () =>
+      Object.assign(new Error('429 You exceeded your current quota, please check your plan and billing details.'), {
+        name: 'RateLimitError',
+        status: 429,
+        code: 'insufficient_quota',
+        type: 'insufficient_quota',
+        request_id: 'req_4f1c9a7e2b',
+        requestID: 'req_4f1c9a7e2b',
+        headers: { 'set-cookie': '__cf_bm=SECRETCOOKIEVALUE; path=/; HttpOnly', 'x-request-id': 'req_4f1c9a7e2b', 'openai-organization': 'org-private' },
+        error: { message: 'You exceeded your current quota', type: 'insufficient_quota', code: 'insufficient_quota' },
+      });
+    const logged: unknown[][] = [];
+    const lines = () => logged.map((args) => args.map((a) => (typeof a === 'string' ? a : a instanceof Error ? `${a.stack} ${JSON.stringify(a, Object.getOwnPropertyNames(a))}` : JSON.stringify(a))).join(' '));
+
+    beforeEach(() => {
+      logged.length = 0;
+      for (const level of ['log', 'warn', 'error'] as const) {
+        spies.push(vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logged.push(args); }));
+      }
+      dogs = [1, 2, 3, 4, 5].map((id) => dog(id, `Dog${id}`, { description: SECRET_LISTING_TEXT, rawDescription: SECRET_LISTING_TEXT }));
+      ai.runTextResponse.mockImplementation(async () => { throw providerError(); });
+    });
+
+    it('still sends the email, with all five dogs and no reason box', async () => {
+      const { body } = await run();
+      expect(body).toMatchObject({ sent: 1, errors: 0 });
+      expect(ai.runTextResponse).toHaveBeenCalledTimes(5);
+      expect(sent().html).not.toMatch(/Why .* fits/);
+    });
+
+    it('logs the failure once for the run, with the name, status, code and a count', async () => {
+      await run();
+      const failureLines = lines().filter((line) => /AI step failed|AI reasoning failed|AI reasoning error/.test(line));
+      expect(failureLines).toHaveLength(1);
+      expect(failureLines[0]).toContain('[ai] alert reasons: AI step failed, fallback used');
+      expect(JSON.parse(failureLines[0].slice(failureLines[0].indexOf('{')))).toEqual({
+        failed: 5,
+        failures: [{ name: 'RateLimitError', status: 429, code: 'insufficient_quota', count: 5 }],
+      });
+    });
+
+    it('never hands the error object itself to the log', async () => {
+      await run();
+      expect(logged.flat().some((arg) => arg instanceof Error)).toBe(false);
+    });
+
+    it('logs no cookie, header, request id or provider message', async () => {
+      await run();
+      const all = lines().join('\n');
+      expect(all).not.toMatch(/SECRETCOOKIEVALUE|set-cookie|__cf_bm|req_4f1c9a7e2b|x-request-id|org-private|exceeded your current quota|billing details/i);
+    });
+
+    it('logs no listing text and no dog name: the description line is id and length only', async () => {
+      await run();
+      const all = lines().join('\n');
+      expect(all).not.toMatch(/Elm Street|tennis balls|surrendered/);
+      expect(all).not.toMatch(/Dog[1-5]\b/);
+      const descriptionLines = lines().filter((line) => line.includes('Using shelter description'));
+      expect(descriptionLines).toHaveLength(5);
+      for (const line of descriptionLines) {
+        expect(JSON.parse(line.slice(line.indexOf('{')))).toEqual({ dogId: expect.anything(), descriptionLength: SECRET_LISTING_TEXT.length });
+      }
+    });
+
+    it('says once, with a count, that dogs have no reason', async () => {
+      await run();
+      const noReason = lines().filter((line) => /no AI reason|No AI reasoning/i.test(line));
+      expect(noReason).toHaveLength(1);
+      expect(noReason[0]).toContain('5 of 5 dogs have no AI reason');
+    });
+  });
+
   it('shows the box only for the dogs the AI wrote about', async () => {
     dogs = [dog(1, 'Biscuit', { size: 'Large' }), dog(2, 'Mochi', { size: 'Small' })];
     ai.runTextResponse

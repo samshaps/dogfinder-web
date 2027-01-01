@@ -21,6 +21,7 @@ import { getDogPronouns, normalizeDogGender, applyDogPronouns } from '@/lib/util
 import { generateTop3Reasoning, wasWrittenByAi } from '@/lib/explanation';
 import { normalizeUserPreferences } from '@/lib/normalization';
 import type { Dog as SchemaDog, DogAnalysis, UserPreferences } from '@/lib/schemas';
+import { AiFailureTally, describeAiError } from '@/lib/ai-error-log';
 
 /**
  * Carries the built Resend request from one attempt to the next. Create one
@@ -222,6 +223,8 @@ export async function fetchAIReasoningForDogs(
 ): Promise<Record<string, string>> {
   try {
     console.log(`🤖 Fetching AI reasoning for ${dogs.length} dogs (userId: ${userId}) via generateTop3Reasoning`);
+    // AI failures are counted and reported in one line for the user, not one per dog.
+    const aiFailures = new AiFailureTally();
 
     // Map raw DB preferences to UserPreferences so we can build EffectivePreferences
     // Every stored preference goes through toPreferenceList: a value saved as a
@@ -279,21 +282,16 @@ export async function fetchAIReasoningForDogs(
           reasons: {},
         };
 
-        const result = await generateTop3Reasoning(schemaDog, analysis, effectivePrefs);
+        const result = await generateTop3Reasoning(schemaDog, analysis, effectivePrefs, { failures: aiFailures });
         // Only a reason the AI wrote goes in the email. The line built without it is made
         // for the site, where the dog has been scored; here it has not, so the email
         // leaves the "Why ... fits" box out instead.
         const reason = wasWrittenByAi(result) ? result.primary || '' : '';
 
-        if (!reason) {
-          console.warn(`⚠️ Empty AI reasoning for dog ${dogId} (${dog.name})`);
-          return { id: dogId, reason: '' };
-        }
-
-        console.log(`✅ AI reasoning for dog ${dogId} (${dog.name}): ${reason.substring(0, 50)}...`);
+        // No line per dog: the count below says how many got a reason.
         return { id: dogId, reason };
       } catch (error) {
-        console.warn(`❌ AI reasoning error for dog ${dogId} (${dog.name}):`, error instanceof Error ? error.message : 'Unknown error');
+        aiFailures.record(error);
         return { id: dogId, reason: '' };
       }
     });
@@ -309,10 +307,11 @@ export async function fetchAIReasoningForDogs(
       }
     });
 
+    aiFailures.report('alert reasons');
     console.log(`📊 AI reasoning results: ${successCount}/${dogs.length} dogs got reasoning`);
     return reasonsMap;
   } catch (error) {
-    console.error('❌ Failed to fetch AI reasoning:', error instanceof Error ? error.message : 'Unknown error');
+    console.error('❌ Failed to fetch AI reasoning:', JSON.stringify(describeAiError(error)));
     return {};
   }
 }
