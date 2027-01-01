@@ -12,6 +12,9 @@ import { COPY_MAX } from '@/lib/constants/copyLimits';
 import CopyLinkButton from '@/components/CopyLinkButton';
 import { normalizeDogGender } from '@/lib/utils/pronouns';
 import { trackEvent } from '@/lib/analytics/tracking';
+import OrganisationName from '@/components/OrganisationName';
+import ListingsCredit from '@/components/ListingsCredit';
+import { keepListable } from '@/lib/listing-attribution';
 import { useUser } from '@/lib/auth/user-context';
 import { getUserPlan, canViewPrefs } from '@/lib/stripe/plan-utils';
 
@@ -126,7 +129,7 @@ function TopPickCard({ dog, onPhotoClick, userPreferences, analysis }: { dog: AP
         {/* Location and Distance */}
         <div className="flex items-center gap-2 mb-4 text-[14px] text-gray-600">
           <ExternalLink className="w-4 h-4 text-gray-500" />
-          <span>{dog.shelter.name}</span>
+          <OrganisationName shelter={dog.shelter} />
         </div>
         
         {/* Action Buttons */}
@@ -257,7 +260,7 @@ function DogCard({ dog, onPhotoClick, userPreferences, analysis }: { dog: APIDog
         
         <div className="flex items-center gap-1">
           <ExternalLink className="w-4 h-4 text-gray-500" />
-          <span className="text-[12px] text-gray-600">{dog.shelter.name}</span>
+          <OrganisationName shelter={dog.shelter} className="text-[12px] text-gray-600" />
         </div>
         
         {/* AI Note removed for All Matches */}
@@ -644,7 +647,8 @@ function ResultsPageContent() {
         
         // Frontend de-duplication as safety net
         const seenFingerprints = new Set<string>();
-        const uniqueDogs = response.items.filter(dog => {
+        // A dog is never shown without the organisation it belongs to.
+        const uniqueDogs = keepListable(response.items).kept.filter(dog => {
           const fingerprint = createDogFingerprint(dog);
           if (seenFingerprints.has(fingerprint)) {
             return false;
@@ -948,6 +952,7 @@ function ResultsPageContent() {
               );
             })}
           </div>
+          <ListingsCredit className="mt-8 text-center text-sm text-gray-500" />
           
           {/* Pagination */}
           {totalPages > 1 && (

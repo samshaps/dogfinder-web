@@ -117,7 +117,7 @@ export async function GET(request: NextRequest) {
               tags: dog.tags || [],
               url: dog.url || '#',
               shelter: {
-                name: dog.shelter?.name || 'Unknown Shelter',
+                name: dog.shelter?.name || '',
                 email: dog.shelter?.email || '',
                 phone: dog.shelter?.phone || ''
               },

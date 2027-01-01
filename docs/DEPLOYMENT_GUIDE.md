@@ -142,6 +142,24 @@ ADMIN_SECRET=your_admin_secret
    curl -H "Authorization: Bearer $OPENAI_API_KEY" https://api.openai.com/v1/models
    ```
 
+## 🐕 Removing an organisation's listings
+
+The listings provider's terms require that an organisation's data can be removed
+within one business day of a request, without waiting for any scheduled update.
+
+1. In Vercel, open the project's environment variables and add the organisation's
+   RescueGroups id to `RESCUEGROUPS_BLOCKED_ORG_IDS` (comma-separated), for
+   Production and for Preview.
+2. Redeploy. An environment variable only takes effect on a new deployment.
+
+From that deployment on, the organisation's dogs are dropped where listings are
+read from the provider, so they reach no `/adopt` page, no search result, no AI
+step and no alert email. Stored `/adopt` listings are keyed on the blocklist and
+checked again when read, so nothing stored before the change is shown. Emails
+already sent cannot be changed.
+
+To put an organisation back, remove its id and redeploy.
+
 ## ⏰ Cron Jobs
 
 ### Vercel Cron Configuration

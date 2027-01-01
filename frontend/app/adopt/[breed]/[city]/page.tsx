@@ -77,7 +77,6 @@ export default async function BreedCityPage({ params }: { params: Promise<Params
             name: `${breed.plural} for adoption in ${cityLabel(city)}`,
             description: `Adoptable ${breed.plural} near ${city.city}, ${city.stateName}.`,
             path,
-            dogs: listings.dogs,
           }),
           faqJsonLd(faqs),
         ]}

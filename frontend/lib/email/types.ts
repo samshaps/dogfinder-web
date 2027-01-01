@@ -53,6 +53,8 @@ export interface EmailDogMatch {
   };
   shelter: {
     name: string;
+    /** The organisation's own website, linked from its name. */
+    url?: string;
     email?: string;
     phone?: string;
   };
@@ -107,7 +109,9 @@ export const EmailTemplateDataSchema = z.object({
       blurb50: z.string().optional(),
     }),
     shelter: z.object({
-      name: z.string(),
+      // Every dog in an email names the organisation it belongs to.
+      name: z.string().trim().min(1),
+      url: z.string().url().optional(),
       email: z.string().email().optional(),
       phone: z.string().optional(),
     }),

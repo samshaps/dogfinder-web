@@ -1,5 +1,3 @@
-import type { Dog } from '@/lib/api';
-import { httpUrl } from './safe-url';
 import { getSiteUrl, SITE_NAME } from './site';
 
 /**
@@ -26,12 +24,12 @@ export function breadcrumbJsonLd(crumbs: Crumb[]) {
   };
 }
 
-export function collectionPageJsonLd(opts: {
-  name: string;
-  description: string;
-  path: string;
-  dogs: Dog[];
-}) {
+/**
+ * The page as a collection. It carries no list of dogs: the provider's terms
+ * require the organisation to be shown with a dog wherever its data appears,
+ * and hidden data for search engines is not somewhere a visitor sees it.
+ */
+export function collectionPageJsonLd(opts: { name: string; description: string; path: string }) {
   const site = getSiteUrl();
   return {
     '@context': 'https://schema.org',
@@ -40,23 +38,6 @@ export function collectionPageJsonLd(opts: {
     description: opts.description,
     url: `${site}${opts.path}`,
     isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: site },
-    mainEntity: {
-      '@type': 'ItemList',
-      numberOfItems: opts.dogs.length,
-      itemListElement: opts.dogs.slice(0, 24).map((dog, i) => ({
-        '@type': 'ListItem',
-        position: i + 1,
-        item: {
-          '@type': 'Thing',
-          name: dog.name,
-          description: [dog.breeds.join(' / '), dog.age, dog.size, dog.gender]
-            .filter(Boolean)
-            .join(' · '),
-          ...(httpUrl(dog.photos?.[0]) ? { image: httpUrl(dog.photos[0]) } : {}),
-          ...(httpUrl(dog.url) ? { url: httpUrl(dog.url) } : {}),
-        },
-      })),
-    },
   };
 }
 

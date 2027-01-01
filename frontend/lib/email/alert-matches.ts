@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { EmailDogMatch } from './types';
+import { keepListable, organisationName } from '@/lib/listing-attribution';
 
 const emailSchema = z.string().email();
 
@@ -57,11 +58,26 @@ export function toEmailDogMatch(dog: any, aiReason: string = ''): EmailDogMatch 
     photos,
     reasons: { primary150: aiReason, blurb50: '' },
     shelter: {
-      name: dog.shelter?.name || 'Local Shelter',
+      // Empty when the listing has no organisation name; such a dog is not sent (see listableForEmail).
+      name: organisationName(dog.shelter?.name) ?? '',
+      url: toListingUrl(dog.shelter?.url) ?? undefined,
       email: shelterEmail,
       phone: dog.shelter?.phone || undefined,
     },
     url: toListingUrl(dog.url),
     publishedAt: dog.publishedAt,
   };
+}
+
+/**
+ * The dogs that may go in an email: those with an organisation name, from an
+ * organisation that has not asked to be removed. /api/dogs already drops the
+ * rest; this is the last check before anything is sent.
+ */
+export function listableForEmail<T extends { shelter?: { id?: unknown; name?: unknown } | null }>(dogs: T[]): T[] {
+  const { kept, noOrganisationName, blockedOrganisation } = keepListable(dogs);
+  if (noOrganisationName > 0 || blockedOrganisation > 0) {
+    console.warn('[email-alerts] listings dropped before sending', { noOrganisationName, blockedOrganisation });
+  }
+  return kept;
 }
