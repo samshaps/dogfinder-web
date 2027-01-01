@@ -16,6 +16,14 @@ Format:
 
 ---
 
+## 2027-01-01 — First alert email sent on the new code
+- Decided by: nothing decided; recorded
+- Evidence: production log of the 17:00 UTC run: 1 processed, 1 sent, 0
+  errors; the mail service accepted the message. T2's count of clean runs
+  starts at 1.
+- Found: the AI provider account has no credit, so no AI-written reasons
+  were produced, in the email or (by the same cause) on the site. With Sam.
+
 ## 2027-01-01 — Listings provider's terms read; attribution and removal built
 - Decided by: CEO (work); Sam (the items marked)
 - Finding: the CMO read the provider's public API terms (a non-lawyer
