@@ -44,12 +44,16 @@ above, for the same month, with no cohort tracking.
 | Account to paying | New paying customers in the month (first paid invoice in the month, internal excluded) divided by number 3. |
 | Retention | Of the customers counted in number 4 at the end of the previous month, the share still counted at the end of this month. |
 
-## Two definitions the CMO's targets use (provisional until agreed with the CMO)
+## Two definitions the CMO's targets use (agreed with the CMO, 31 December 2026)
 
 | Number | Definition |
 | :-- | :-- |
-| Organic search visit | A visit counted in number 1 whose referrer domain is a search engine (Google, Bing, DuckDuckGo, Yahoo, Ecosia, Brave, Startpage) and which carries no `utm_source`. Paid search, if ever bought, must carry `utm_medium=cpc` and is excluded. |
-| Completed search by a visitor who did not arrive directly | Number 2 restricted to visits counted in number 1. This is the figure target T3 counts. |
+| Organic search visit | A visit to the site whose first page view has a referrer domain belonging to a search engine (Google, Bing, DuckDuckGo, Yahoo, Brave, Ecosia, Startpage), with no `utm_medium` of `cpc`, `paid` or `email` and no `utm_source=email`. Always a subset of number 1. |
+| Completed search by a visitor who did not arrive directly | Number 2 restricted to visits counted in number 1: a visit with at least one `results_viewed` event where `has_zip` is true, whose first page view has a referrer from another site or any `utm_source`. Counted once per visit. Visits with `utm_source=email` are reported on a separate line, not in this count. This is the figure target T3 counts. |
+
+Both depend on two campaign-tag values: `utm_source=email` is reserved for
+emails the product sends, and any paid placement carries `utm_medium=cpc` or
+`paid`.
 
 ## What each definition leaves out, and why
 
@@ -97,8 +101,12 @@ to be confirmed on first access.
 | 2 | Umami can count visits (not just events) filtered on an event property. | If not, number 2 falls back to the count of `results_viewed` events with `has_zip` true, which runs higher, and the change is recorded here. |
 | 3 | `users.created_at` is set on first sign-in and never rewritten. | Otherwise number 3 drifts. |
 | 4 | Every live Stripe subscription is on the one $9.99 Pro price, and how many are internal. | Fixes numbers 4 and 5 at the start of the quarter. |
+| 6 | Umami can report an event by the referrer of the visit's first page view. | If not, the non-direct completed-search figure needs the entry referrer and `utm_source` sent as properties on `results_viewed`, a small change for the CTO. |
 | 5 | Umami's reporting timezone can be set to US Eastern. | Otherwise months are cut at UTC midnight and the record says so. |
 
 ## Change record
 
 - 2026-12-31: first written. No figures yet.
+- 2026-12-31: the two CMO definitions agreed and replaced the provisional
+  versions. Organic search visit no longer excludes every `utm_source`, only
+  paid and email tags.
